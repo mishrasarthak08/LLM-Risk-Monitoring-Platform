@@ -1,274 +1,409 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Header } from "@/components/layout/Header";
+import { useProject } from "@/components/providers/ProjectContext";
 import { api } from "@/lib/api";
 import {
-  Activity,
-  Search,
-  Filter,
+  Check,
   CheckCircle2,
-  XCircle,
-  AlertOctagon,
-  Clock,
-  DollarSign,
-  FileCode,
+  Copy,
   Layers,
-  ShieldAlert,
+  Lock,
+  RefreshCw,
+  Search,
+  XCircle,
 } from "lucide-react";
 
-export default function TracesPage() {
+function TracesContent() {
+  const { activeProject } = useProject();
+  const searchParams = useSearchParams();
+  const initialId = searchParams.get("id");
+  const initialFeature = searchParams.get("feature") || "ALL";
+
   const [traces, setTraces] = useState<any[]>([]);
   const [selectedTrace, setSelectedTrace] = useState<any | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
-  const [searchId, setSearchId] = useState<string>("");
+  const [filterFeature, setFilterFeature] = useState<string>(initialFeature);
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  const [copiedPayload, setCopiedPayload] = useState(false);
+
+  const loadTraces = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api.getTraces(undefined, undefined, 100);
+      const list = Array.isArray(data) ? data : [];
+      setTraces(list);
+      if (initialId) {
+        const found = list.find((t) => t.id === initialId);
+        if (found) {
+          setSelectedTrace(found);
+          return;
+        }
+      }
+      if (list.length > 0) {
+        setSelectedTrace((prev: any) =>
+          prev && list.some((x) => x.id === prev.id) ? prev : list[0]
+        );
+      } else {
+        setSelectedTrace(null);
+      }
+    } catch {
+      setTraces([]);
+      setSelectedTrace(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [initialId]);
 
   useEffect(() => {
-    async function loadTraces() {
-      try {
-        const data = await api.getTraces("credit_memo_v1");
-        setTraces(data);
-        if (data.length > 0) {
-          setSelectedTrace(data[0]);
-        }
-      } catch (err) {
-        console.error("Failed to load traces", err);
-      } finally {
-        setLoading(false);
-      }
-    }
     loadTraces();
-  }, []);
+  }, [activeProject?.id, loadTraces]);
 
-  const filtered = traces.filter((t) => {
-    if (filterStatus !== "ALL" && t.status !== filterStatus) return false;
-    if (searchId && !t.id.toLowerCase().includes(searchId.toLowerCase())) return false;
-    return true;
-  });
+  const distinctFeatures = useMemo(() => {
+    const set = new Set<string>();
+    traces.forEach((t) => {
+      if (t.feature_name) set.add(t.feature_name);
+    });
+    return Array.from(set);
+  }, [traces]);
+
+  const filtered = useMemo(() => {
+    return traces.filter((t) => {
+      if (filterStatus !== "ALL" && t.status !== filterStatus) return false;
+      if (filterFeature !== "ALL" && t.feature_name !== filterFeature)
+        return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const hay = `${t.id} ${t.feature_name} ${t.output_text || ""} ${JSON.stringify(t.input_payload || {})}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [traces, filterStatus, filterFeature, searchQuery]);
+
+  const hasRedactedPii = useMemo(() => {
+    if (!selectedTrace) return false;
+    const raw = JSON.stringify(selectedTrace.input_payload || {});
+    return raw.includes("[REDACTED_");
+  }, [selectedTrace]);
 
   return (
     <>
       <Header
-        title="Trace Explorer & Observability"
-        subtitle="Real-time distributed span execution, latency attribution, and token cost ledger."
+        title="Traces"
+        subtitle="Inspect LLM requests, span latencies, token usage, and outputs"
       />
 
-      <main className="p-8 space-y-6">
-        {/* Filter bar */}
-        <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center space-x-3 w-full md:w-auto">
-            <div className="relative w-full md:w-72">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+      <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-5">
+        {/* Filter Bar */}
+        <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-ink-muted" />
               <input
                 type="text"
-                placeholder="Search by Trace ID..."
-                value={searchId}
-                onChange={(e) => setSearchId(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+                placeholder="Search ID, feature, or text..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="input-field w-full pl-8 pr-3 py-1.5 text-xs"
               />
             </div>
 
-            <div className="flex items-center space-x-1.5">
+            {distinctFeatures.length > 0 && (
+              <select
+                value={filterFeature}
+                onChange={(e) => setFilterFeature(e.target.value)}
+                className="input-field px-2.5 py-1.5 text-xs"
+                aria-label="Filter by feature"
+              >
+                <option value="ALL">All features</option>
+                {distinctFeatures.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="flex items-center bg-canvas border border-line rounded-md p-0.5">
               {["ALL", "SUCCESS", "REFUSAL", "ERROR"].map((status) => (
                 <button
                   key={status}
                   onClick={() => setFilterStatus(status)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
                     filterStatus === status
-                      ? "bg-indigo-600 text-white"
-                      : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200"
+                      ? "bg-subtle text-ink"
+                      : "text-ink-muted hover:text-ink"
                   }`}
                 >
-                  {status}
+                  {status === "ALL" ? "All" : status}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="text-xs text-slate-400 font-medium">
-            Showing <span className="text-slate-200 font-mono">{filtered.length}</span> recorded traces
+          <div className="flex items-center space-x-3 text-xs text-ink-muted">
+            <span className="font-mono tabular-nums">{filtered.length} traces</span>
+            <button
+              onClick={loadTraces}
+              className="btn-secondary p-1.5"
+              title="Refresh traces"
+              aria-label="Refresh traces"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
           </div>
         </div>
 
-        {/* Two-Pane Trace Explorer */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[600px]">
-          {/* Left Table (5 cols) */}
-          <div className="lg:col-span-5 bg-slate-900/50 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
-            <div className="p-3 border-b border-slate-800 bg-slate-950 text-xs font-medium text-slate-400">
-              Execution Logs
+        {/* Master-Detail View */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[560px]">
+          {/* Trace List */}
+          <div className="lg:col-span-5 surface-card overflow-hidden flex flex-col">
+            <div className="px-4 py-2.5 border-b border-line bg-subtle/50 text-xs font-medium text-ink-secondary">
+              Requests
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60 max-h-[700px]">
-              {filtered.map((trace) => {
-                const isSelected = selectedTrace?.id === trace.id;
-                return (
-                  <div
-                    key={trace.id}
-                    onClick={() => setSelectedTrace(trace)}
-                    className={`p-3.5 cursor-pointer transition-colors ${
-                      isSelected ? "bg-indigo-950/30 border-l-2 border-indigo-500" : "hover:bg-slate-900/40"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-semibold text-slate-200">
-                        {trace.id.slice(0, 8)}...{trace.id.slice(-4)}
-                      </span>
-                      {trace.status === "SUCCESS" ? (
-                        <span className="text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-1.5 py-0.5 rounded text-[10px] font-sans font-medium">
-                          SUCCESS
+            <div className="flex-1 overflow-y-auto divide-y divide-line max-h-[680px]">
+              {filtered.length === 0 ? (
+                <div className="p-8 text-center text-xs text-ink-muted">
+                  {loading
+                    ? "Loading traces..."
+                    : "No matching traces found for this project."}
+                </div>
+              ) : (
+                filtered.map((trace) => {
+                  const isSelected = selectedTrace?.id === trace.id;
+                  return (
+                    <button
+                      key={trace.id}
+                      type="button"
+                      onClick={() => setSelectedTrace(trace)}
+                      className={`w-full text-left p-3.5 transition-colors block ${
+                        isSelected ? "bg-subtle" : "hover:bg-subtle/40"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-ink truncate">
+                          {trace.feature_name}
                         </span>
-                      ) : (
-                        <span className="text-rose-400 bg-rose-950/60 border border-rose-800/40 px-1.5 py-0.5 rounded text-[10px] font-sans font-medium">
-                          {trace.status}
-                        </span>
-                      )}
-                    </div>
+                        {trace.status === "SUCCESS" ? (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
+                            OK
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 shrink-0">
+                            {trace.status}
+                          </span>
+                        )}
+                      </div>
 
-                    <div className="flex items-center space-x-3 mt-2 text-[11px] text-slate-400 font-mono">
-                      <span>{trace.latency_ms}ms</span>
-                      <span>•</span>
-                      <span>{trace.total_tokens} tokens</span>
-                      <span>•</span>
-                      <span>${(trace.cost_usd ?? 0).toFixed(6)}</span>
-                    </div>
+                      <div className="flex items-center space-x-2.5 mt-1.5 text-[11px] text-ink-muted font-mono tabular-nums">
+                        <span>{trace.id.slice(0, 8)}</span>
+                        <span>·</span>
+                        <span>{trace.latency_ms}ms</span>
+                        <span>·</span>
+                        <span>{trace.total_tokens || 0} tok</span>
+                        <span>·</span>
+                        <span>${Number(trace.cost_usd ?? 0).toFixed(5)}</span>
+                      </div>
 
-                    <div className="text-[10px] text-slate-500 mt-1">
-                      {new Date(trace.created_at).toLocaleString()}
-                    </div>
-                  </div>
-                );
-              })}
+                      <div className="text-[10px] text-ink-muted mt-1">
+                        {new Date(trace.created_at).toLocaleString()}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
-          {/* Right Inspector Detail (7 cols) */}
-          <div className="lg:col-span-7 bg-slate-900/50 border border-slate-800 rounded-xl p-6 flex flex-col overflow-hidden">
+          {/* Detail Inspector */}
+          <div className="lg:col-span-7 surface-card p-5 flex flex-col overflow-hidden">
             {selectedTrace ? (
-              <div className="space-y-6 overflow-y-auto max-h-[700px]">
+              <div className="space-y-5 overflow-y-auto max-h-[680px]">
                 {/* Header */}
-                <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-100 font-mono tracking-tight">
-                      Trace: {selectedTrace.id}
-                    </h2>
-                    <span className="text-xs text-slate-400">Feature: {selectedTrace.feature_name}</span>
+                <div className="flex items-start justify-between gap-3 pb-4 border-b border-line">
+                  <div className="min-w-0">
+                    <div className="flex items-center space-x-2">
+                      <h2 className="text-sm font-semibold text-ink truncate">
+                        {selectedTrace.feature_name}
+                      </h2>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle border border-line text-ink-secondary">
+                        {selectedTrace.trace_type}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono text-ink-muted mt-0.5 truncate">
+                      {selectedTrace.id}
+                    </p>
                   </div>
-                  <div className="flex items-center space-x-2 text-xs font-mono">
-                    <span className="bg-slate-800 text-slate-300 px-2 py-1 rounded">
-                      gemini-2.5-flash
+                  {selectedTrace.status === "SUCCESS" ? (
+                    <span className="inline-flex items-center space-x-1 text-xs font-mono text-emerald-500 shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>SUCCESS</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center space-x-1 text-xs font-mono text-rose-400 shrink-0">
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>{selectedTrace.status}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Metrics Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-canvas border border-line rounded-lg p-3">
+                  <div>
+                    <span className="block text-[11px] text-ink-muted">Latency</span>
+                    <span className="text-sm font-semibold font-mono text-ink tabular-nums">
+                      {selectedTrace.latency_ms} ms
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] text-ink-muted">Est. Cost</span>
+                    <span className="text-sm font-semibold font-mono text-ink tabular-nums">
+                      ${Number(selectedTrace.cost_usd ?? 0).toFixed(6)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] text-ink-muted">Input Tokens</span>
+                    <span className="text-sm font-semibold font-mono text-ink tabular-nums">
+                      {selectedTrace.input_tokens || 0}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] text-ink-muted">Output Tokens</span>
+                    <span className="text-sm font-semibold font-mono text-ink tabular-nums">
+                      {selectedTrace.output_tokens || 0}
                     </span>
                   </div>
                 </div>
 
-                {/* Metrics ribbon */}
-                <div className="grid grid-cols-4 gap-3 bg-slate-950 p-3 rounded-lg border border-slate-800 text-center">
-                  <div>
-                    <span className="block text-[10px] uppercase text-slate-500">Latency</span>
-                    <span className="text-sm font-bold font-mono text-slate-200">{selectedTrace.latency_ms} ms</span>
+                {/* Error Notice */}
+                {selectedTrace.error_message && (
+                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">
+                    <span className="font-medium">Error: </span>
+                    {selectedTrace.error_message}
                   </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-slate-500">Cost</span>
-                    <span className="text-sm font-bold font-mono text-emerald-400">
-                      ${(selectedTrace.cost_usd ?? 0).toFixed(6)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-slate-500">Input Tokens</span>
-                    <span className="text-sm font-bold font-mono text-slate-200">{selectedTrace.input_tokens || 0}</span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-slate-500">Output Tokens</span>
-                    <span className="text-sm font-bold font-mono text-slate-200">{selectedTrace.output_tokens || 0}</span>
-                  </div>
-                </div>
+                )}
 
-                {/* Span Hierarchy / Waterfall */}
+                {/* Real Span Waterfall */}
                 <div className="space-y-2">
-                  <div className="flex items-center space-x-2 text-xs font-semibold text-slate-300">
-                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Nested Span Execution Tree</span>
+                  <div className="flex items-center space-x-1.5 text-xs font-medium text-ink-secondary">
+                    <Layers className="w-3.5 h-3.5 text-ink-muted" />
+                    <span>Execution Spans</span>
                   </div>
-                  <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2 font-mono text-xs">
-                    <div className="flex items-center justify-between p-2 bg-slate-900/60 rounded border border-slate-800/80">
-                      <div className="flex items-center space-x-2">
-                        <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                        <span className="text-slate-200">{selectedTrace.feature_name || "root_chain"} (Root Span)</span>
-                      </div>
-                      <span className="text-slate-400">{selectedTrace.latency_ms}ms</span>
+                  <div className="bg-canvas border border-line rounded-lg p-3 space-y-2 font-mono text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink">{selectedTrace.feature_name}</span>
+                      <span className="text-ink-muted tabular-nums">
+                        {selectedTrace.latency_ms}ms
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-subtle overflow-hidden">
+                      <div className="h-full bg-accent w-full rounded-full" />
                     </div>
 
-                    {selectedTrace.spans && selectedTrace.spans.length > 0 ? (
-                      selectedTrace.spans.map((sp: any) => (
-                        <div key={sp.id} className="ml-4 flex items-center justify-between p-2 bg-slate-900/30 rounded border border-slate-800/40 text-[11px]">
-                          <div className="flex items-center space-x-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                            <span className="text-slate-300">{sp.name}</span>
-                            <span className="text-[10px] bg-slate-800 text-slate-400 px-1 rounded">{sp.span_type}</span>
-                          </div>
-                          <span className="text-slate-400">{sp.latency_ms}ms</span>
-                        </div>
-                      ))
-                    ) : (
-                      <>
-                        <div className="ml-4 flex items-center justify-between p-2 bg-slate-900/30 rounded border border-slate-800/40 text-[11px]">
-                          <div className="flex items-center space-x-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                            <span className="text-slate-300">retrieve_context</span>
-                          </div>
-                          <span className="text-slate-400">{Math.max(10, Math.round(selectedTrace.latency_ms * 0.2))}ms</span>
-                        </div>
-                        <div className="ml-4 flex items-center justify-between p-2 bg-slate-900/30 rounded border border-slate-800/40 text-[11px]">
-                          <div className="flex items-center space-x-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                            <span className="text-slate-300">llm_generation</span>
-                          </div>
-                          <span className="text-slate-400">{Math.max(20, Math.round(selectedTrace.latency_ms * 0.65))}ms</span>
-                        </div>
-                        <div className="ml-4 flex items-center justify-between p-2 bg-slate-900/30 rounded border border-slate-800/40 text-[11px]">
-                          <div className="flex items-center space-x-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            <span className="text-slate-300">governance_guardrails</span>
-                          </div>
-                          <span className="text-slate-400">{Math.max(10, Math.round(selectedTrace.latency_ms * 0.15))}ms</span>
-                        </div>
-                      </>
+                    {selectedTrace.spans && selectedTrace.spans.length > 0 && (
+                      <div className="pt-2 space-y-2 border-t border-line">
+                        {selectedTrace.spans.map((sp: any) => {
+                          const pct =
+                            selectedTrace.latency_ms > 0
+                              ? Math.min(
+                                  100,
+                                  Math.max(
+                                    6,
+                                    Math.round(
+                                      (Number(sp.latency_ms || 0) /
+                                        selectedTrace.latency_ms) *
+                                        100
+                                    )
+                                  )
+                                )
+                              : 100;
+                          return (
+                            <div key={sp.id} className="space-y-1 pl-3 border-l border-line">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <div className="flex items-center space-x-2">
+                                  <span className="text-ink">{sp.name}</span>
+                                  <span className="text-[10px] text-ink-muted bg-subtle px-1.5 py-0.5 rounded">
+                                    {sp.span_type}
+                                  </span>
+                                </div>
+                                <span className="text-ink-muted tabular-nums">
+                                  {sp.latency_ms}ms
+                                </span>
+                              </div>
+                              <div className="w-full h-1 rounded-full bg-subtle overflow-hidden">
+                                <div
+                                  style={{ width: `${pct}%` }}
+                                  className="h-full bg-ink-secondary rounded-full"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 </div>
 
-                {/* Rendered Input Payload */}
+                {/* Input Payload */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-                    <div className="flex items-center space-x-1.5">
-                      <FileCode className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Rendered Input Payload (PII Redacted)</span>
+                  <div className="flex items-center justify-between text-xs font-medium text-ink-secondary">
+                    <div className="flex items-center space-x-2">
+                      <span>Input Payload</span>
+                      {hasRedactedPii && (
+                        <span className="inline-flex items-center space-x-1 text-[10px] font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">
+                          <Lock className="w-2.5 h-2.5" />
+                          <span>PII Redacted</span>
+                        </span>
+                      )}
                     </div>
-                    <span className="text-[10px] text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-1.5 py-0.5 rounded font-mono">
-                      SANITIZED
-                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          JSON.stringify(selectedTrace.input_payload, null, 2)
+                        );
+                        setCopiedPayload(true);
+                        setTimeout(() => setCopiedPayload(false), 1800);
+                      }}
+                      className="text-[11px] text-ink-muted hover:text-ink inline-flex items-center space-x-1"
+                    >
+                      {copiedPayload ? (
+                        <>
+                          <Check className="w-3 h-3 text-accent" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy JSON</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <pre className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-300 font-mono overflow-x-auto">
+                  <pre className="bg-code border border-line rounded-lg p-3 text-xs text-ink-secondary font-mono overflow-x-auto leading-relaxed">
                     {JSON.stringify(selectedTrace.input_payload, null, 2)}
                   </pre>
                 </div>
 
-                {/* Generated Output */}
+                {/* Output */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-                    <div className="flex items-center space-x-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Model Output Text</span>
-                    </div>
-                  </div>
-                  <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-300 whitespace-pre-wrap leading-relaxed font-sans">
-                    {selectedTrace.output_text || selectedTrace.error_message || "No output captured."}
+                  <span className="block text-xs font-medium text-ink-secondary">
+                    Completion Output
+                  </span>
+                  <div className="bg-code border border-line rounded-lg p-3 text-xs text-ink whitespace-pre-wrap leading-relaxed">
+                    {selectedTrace.output_text ||
+                      selectedTrace.error_message ||
+                      "No completion text recorded."}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500">
-                Select a trace from the left panel to inspect execution details.
+              <div className="flex-1 flex items-center justify-center text-xs text-ink-muted">
+                Select a request from the list to inspect details.
               </div>
             )}
           </div>
@@ -278,3 +413,10 @@ export default function TracesPage() {
   );
 }
 
+export default function TracesPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-xs text-ink-muted">Loading traces...</div>}>
+      <TracesContent />
+    </Suspense>
+  );
+}

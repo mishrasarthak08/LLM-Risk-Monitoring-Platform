@@ -2,28 +2,26 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
-  ShieldCheck,
-  CheckCircle2,
-  Copy,
-  Check,
+  AlertCircle,
   ArrowRight,
-  Terminal,
+  Check,
+  CheckCircle2,
   Code2,
-  Sparkles,
-  RefreshCw,
+  Copy,
   FolderPlus,
   Key,
-  Layers,
-  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
-import { API_BASE_URL } from "@/lib/api";
+import { Header } from "@/components/layout/Header";
+import { useProject } from "@/components/providers/ProjectContext";
+import { API_BASE_URL, api } from "@/lib/api";
 
 export default function OnboardingPage() {
+  const { refreshProjects, setActiveProject } = useProject();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [projectName, setProjectName] = useState("AI Support & Risk Agent");
-  const [projectSlug, setProjectSlug] = useState("ai-support-risk-agent");
+  const [projectName, setProjectName] = useState("AI Support Copilot");
+  const [projectSlug, setProjectSlug] = useState("ai-support-copilot");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [selectedSdk, setSelectedSdk] = useState<"python" | "typescript" | "curl">("python");
@@ -32,65 +30,36 @@ export default function OnboardingPage() {
   const [verifiedTrace, setVerifiedTrace] = useState<any | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
 
-  // Step 1: Create Project
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("veritas_token") : null;
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      const res = await fetch(`${API_BASE_URL}/projects`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          name: projectName,
-          slug: projectSlug || projectName.toLowerCase().replace(/[^a-z0-9]/g, "-"),
-          description: "Production LLM Application monitored by VERITAS AI",
-        }),
+      const proj = await api.createProject({
+        name: projectName,
+        slug:
+          projectSlug ||
+          projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        description: "Application monitored by Veritas",
       });
-
-      if (!res.ok) throw new Error("Failed to create project.");
-      const proj = await res.json();
       setProjectId(proj.id);
+      setActiveProject(proj);
+      await refreshProjects();
 
-      // Immediately mint initial API key for project
-      const keyRes = await fetch(`${API_BASE_URL}/projects/${proj.id}/api-keys`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ name: "Primary Production Key" }),
-      });
-      if (!keyRes.ok) throw new Error("Failed to generate project API key.");
-      const keyData = await keyRes.json();
+      const keyData = await api.createProjectKey(proj.id, "Primary Key");
       setApiKey(keyData.raw_key);
-
       setStep(2);
     } catch (err: any) {
       setError(err.message || "Failed to initialize project.");
     }
   };
 
-  // Step 4: Send Test Ping & Verify Trace
   const handleSendTestPing = async () => {
     if (!projectId) return;
     setVerifying(true);
     setError(null);
-
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("veritas_token") : null;
-      const headers: Record<string, string> = {};
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      const res = await fetch(`${API_BASE_URL}/projects/${projectId}/test-event`, {
-        method: "POST",
-        headers,
-      });
-
-      if (!res.ok) throw new Error("Test trace failed to register.");
-      const trace = await res.json();
+      const trace = await api.sendTestEvent(projectId);
       setVerifiedTrace(trace);
       setStep(4);
     } catch (err: any) {
@@ -104,43 +73,34 @@ export default function OnboardingPage() {
 
 client = Veritas(
     api_key="${apiKey || "vai_live_your_api_key_here"}",
-    base_url="http://localhost:8000/api/v1"
+    base_url="${API_BASE_URL}"
 )
 
-# Instrument your production LLM call
-with client.trace(name="${projectSlug || "my_feature"}") as trace:
-    prompt_input = {"question": "What is our enterprise refund window?"}
-    trace.log_input(prompt_input)
-
-    # Call your model (OpenAI, Gemini, Anthropic, or internal model)
-    response = "Enterprise contracts allow 30-day billing disputes."
-    
-    trace.log_output(response)
-    trace.log_tokens(input_tokens=45, output_tokens=18)`;
+with client.trace(name="${projectSlug || "my-feature"}") as span:
+    span.log_input({"question": "What is our refund window?"})
+    response = "Accounts include a 30-day refund window."
+    span.log_output(response)
+    span.log_tokens(input_tokens=45, output_tokens=18)`;
 
   const tsSnippet = `import { Veritas } from "@veritas-ai/sdk";
 
 const client = new Veritas({
   apiKey: "${apiKey || "vai_live_your_api_key_here"}",
-  baseUrl: "http://localhost:8000/api/v1"
+  baseUrl: "${API_BASE_URL}"
 });
 
-// Trace your AI agent workflow
-await client.trace("${projectSlug || "my_feature"}", async ({ logInput, logOutput, logTokens }) => {
-  logInput({ question: "Calculate debt service coverage ratio." });
-  
-  // Execute LLM call...
-  const response = "Calculated DSCR is 1.45x satisfying policy covenant.";
-  
-  logOutput(response);
-  logTokens(60, 22);
+await client.trace("${projectSlug || "my-feature"}", async (span) => {
+  span.logInput({ question: "What is our refund window?" });
+  const response = "Accounts include a 30-day refund window.";
+  span.logOutput(response);
+  span.logTokens(45, 18);
 });`;
 
-  const curlSnippet = `curl -X POST "http://localhost:8000/api/v1/traces/ingest" \\
+  const curlSnippet = `curl -X POST "${API_BASE_URL}/traces/ingest" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${apiKey || "vai_live_your_api_key_here"}" \\
   -d '{
-    "feature_name": "${projectSlug || "my_feature"}",
+    "feature_name": "${projectSlug || "my-feature"}",
     "input_payload": {"query": "Test trace handshake"},
     "output_text": "Connection confirmed.",
     "input_tokens": 10,
@@ -149,290 +109,265 @@ await client.trace("${projectSlug || "my_feature"}", async ({ logInput, logOutpu
     "status": "SUCCESS"
   }'`;
 
+  const activeSnippet =
+    selectedSdk === "python"
+      ? pythonSnippet
+      : selectedSdk === "typescript"
+      ? tsSnippet
+      : curlSnippet;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-6 lg:p-12">
-      {/* Top Header */}
-      <div className="max-w-4xl mx-auto w-full flex items-center justify-between pb-8 border-b border-slate-800">
-        <div className="flex items-center space-x-3">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-500 to-cyan-400 flex items-center justify-center">
-            <ShieldCheck className="w-5 h-5 text-white" />
+    <>
+      <Header
+        title="SDK Quickstart"
+        subtitle="Create a project, generate an API key, and capture your first trace"
+      />
+
+      <main className="p-6 lg:p-8 max-w-3xl w-full mx-auto space-y-6">
+        <div className="flex items-center justify-between text-xs text-ink-muted">
+          <div className="grid grid-cols-4 gap-2 flex-1 mr-4">
+            {[
+              "1. Project",
+              "2. API Key",
+              "3. SDK Snippet",
+              "4. Verify",
+            ].map((label, idx) => {
+              const stepNum = idx + 1;
+              return (
+                <div
+                  key={label}
+                  className={`px-3 py-2 rounded-lg border text-center font-medium ${
+                    step >= stepNum
+                      ? "bg-subtle border-line-strong text-ink"
+                      : "bg-canvas border-line text-ink-muted"
+                  }`}
+                >
+                  {label}
+                </div>
+              );
+            })}
           </div>
-          <div>
-            <h1 className="text-base font-bold text-white tracking-tight">VERITAS AI Quickstart</h1>
-            <p className="text-xs text-slate-400">Connect your application and start observing in 5 minutes</p>
-          </div>
+          <Link href="/dashboard" className="hover:text-ink whitespace-nowrap">
+            Skip &rarr;
+          </Link>
         </div>
 
-        <Link
-          href="/dashboard"
-          className="text-xs text-slate-400 hover:text-slate-200 transition-colors"
-        >
-          Skip to Console →
-        </Link>
-      </div>
-
-      {/* Step Indicator */}
-      <div className="max-w-4xl mx-auto w-full my-8">
-        <div className="grid grid-cols-4 gap-3 text-center text-xs">
-          <div className={`p-2.5 rounded-lg border font-medium ${step >= 1 ? "bg-indigo-950/40 border-indigo-500/50 text-indigo-300" : "bg-slate-900/40 border-slate-800 text-slate-500"}`}>
-            1. Create Project
-          </div>
-          <div className={`p-2.5 rounded-lg border font-medium ${step >= 2 ? "bg-indigo-950/40 border-indigo-500/50 text-indigo-300" : "bg-slate-900/40 border-slate-800 text-slate-500"}`}>
-            2. Mint API Key
-          </div>
-          <div className={`p-2.5 rounded-lg border font-medium ${step >= 3 ? "bg-indigo-950/40 border-indigo-500/50 text-indigo-300" : "bg-slate-900/40 border-slate-800 text-slate-500"}`}>
-            3. Integrate SDK
-          </div>
-          <div className={`p-2.5 rounded-lg border font-medium ${step >= 4 ? "bg-emerald-950/40 border-emerald-500/50 text-emerald-300" : "bg-slate-900/40 border-slate-800 text-slate-500"}`}>
-            4. Verify Telemetry
-          </div>
-        </div>
-      </div>
-
-      {/* Main Wizard Card */}
-      <div className="max-w-4xl mx-auto w-full bg-slate-900/70 border border-slate-800 rounded-2xl p-8 shadow-2xl backdrop-blur">
-        {error && (
-          <div className="mb-6 p-3.5 bg-rose-950/60 border border-rose-800/80 rounded-xl flex items-center space-x-2.5 text-xs text-rose-300">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* STEP 1: Project Setup */}
-        {step === 1 && (
-          <form onSubmit={handleCreateProject} className="space-y-6">
-            <div>
-              <h2 className="text-lg font-bold text-white tracking-tight flex items-center space-x-2">
-                <FolderPlus className="w-5 h-5 text-indigo-400" />
-                <span>Name Your AI Application Project</span>
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                A project isolates your traces, prompts, evaluation rubrics, and regression test suites.
-              </p>
+        <div className="surface-card p-6 lg:p-8 space-y-6">
+          {error && (
+            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center space-x-2 text-xs text-rose-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
             </div>
+          )}
 
-            <div className="space-y-4">
+          {step === 1 && (
+            <form onSubmit={handleCreateProject} className="space-y-5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Project Display Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={projectName}
-                  onChange={(e) => {
-                    setProjectName(e.target.value);
-                    setProjectSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]/g, "-"));
-                  }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-sans"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Project Identifier (Slug)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={projectSlug}
-                  onChange={(e) => setProjectSlug(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-slate-300 font-mono focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="inline-flex items-center space-x-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-600/30 transition-all"
-            >
-              <span>Generate API Key & Continue</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-        )}
-
-        {/* STEP 2: API Key Display */}
-        {step === 2 && (
-          <div className="space-y-6">
-            <div>
-              <h2 className="text-lg font-bold text-white tracking-tight flex items-center space-x-2">
-                <Key className="w-5 h-5 text-cyan-400" />
-                <span>Your Production Ingestion API Key</span>
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Use this secret key to authenticate your SDK or HTTP ingestion requests.
-              </p>
-            </div>
-
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-between">
-              <span className="font-mono text-xs text-cyan-400 break-all select-all">
-                {apiKey}
-              </span>
-              <button
-                onClick={() => {
-                  if (apiKey) navigator.clipboard.writeText(apiKey);
-                  setCopiedKey(true);
-                  setTimeout(() => setCopiedKey(false), 2000);
-                }}
-                className="ml-4 p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg border border-slate-800 transition-colors shrink-0"
-              >
-                {copiedKey ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              </button>
-            </div>
-
-            <div className="p-3 bg-amber-950/30 border border-amber-800/40 rounded-xl text-xs text-amber-300 flex items-start space-x-2">
-              <span className="font-bold">⚠️ Warning:</span>
-              <span>This secret key will not be shown again. Store it in your secrets manager or <code>.env</code> file.</span>
-            </div>
-
-            <button
-              onClick={() => setStep(3)}
-              className="inline-flex items-center space-x-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-600/30 transition-all"
-            >
-              <span>View Code Examples</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* STEP 3: Integration Code Snippets */}
-        {step === 3 && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-white tracking-tight flex items-center space-x-2">
-                  <Code2 className="w-5 h-5 text-indigo-400" />
-                  <span>Connect Your Application</span>
+                <h2 className="text-base font-semibold text-ink flex items-center space-x-2">
+                  <FolderPlus className="w-4 h-4 text-ink-muted" />
+                  <span>Name your project</span>
                 </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Choose your preferred language SDK to instrument your LLM functions.
+                <p className="text-xs text-ink-secondary mt-1">
+                  Projects separate traces, prompts, and evaluations for each application.
                 </p>
               </div>
 
-              {/* Language Switcher */}
-              <div className="flex items-center space-x-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
+              <div className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-ink-secondary mb-1">
+                    Project Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={projectName}
+                    onChange={(e) => {
+                      setProjectName(e.target.value);
+                      setProjectSlug(
+                        e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+                      );
+                    }}
+                    className="input-field w-full px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-secondary mb-1">
+                    Identifier (Slug)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={projectSlug}
+                    onChange={(e) => setProjectSlug(e.target.value)}
+                    className="input-field w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="btn-primary text-xs px-4 py-2 inline-flex items-center space-x-1.5"
+              >
+                <span>Create Project & Generate Key</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-ink flex items-center space-x-2">
+                  <Key className="w-4 h-4 text-ink-muted" />
+                  <span>Your API Key</span>
+                </h2>
+                <p className="text-xs text-ink-secondary mt-1">
+                  Store this key in your environment variables. It is shown only once.
+                </p>
+              </div>
+
+              <div className="p-3.5 bg-code border border-line rounded-lg flex items-center justify-between">
+                <span className="font-mono text-xs text-ink break-all select-all">
+                  {apiKey}
+                </span>
                 <button
-                  onClick={() => setSelectedSdk("python")}
-                  className={`px-3 py-1.5 rounded-md font-medium transition-all ${
-                    selectedSdk === "python" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
-                  }`}
+                  onClick={() => {
+                    if (apiKey) navigator.clipboard.writeText(apiKey);
+                    setCopiedKey(true);
+                    setTimeout(() => setCopiedKey(false), 1800);
+                  }}
+                  className="ml-3 btn-secondary p-1.5 shrink-0"
                 >
-                  Python SDK
+                  {copiedKey ? (
+                    <Check className="w-3.5 h-3.5 text-accent" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
                 </button>
+              </div>
+
+              <button
+                onClick={() => setStep(3)}
+                className="btn-primary text-xs px-4 py-2 inline-flex items-center space-x-1.5"
+              >
+                <span>Continue to SDK Setup</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-ink flex items-center space-x-2">
+                    <Code2 className="w-4 h-4 text-ink-muted" />
+                    <span>Connect Your Code</span>
+                  </h2>
+                  <p className="text-xs text-ink-secondary mt-1">
+                    Add the SDK or send a test event directly to verify ingestion.
+                  </p>
+                </div>
+
+                <div className="flex items-center space-x-1 bg-canvas border border-line rounded-md p-0.5 text-xs">
+                  {(["python", "typescript", "curl"] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      onClick={() => setSelectedSdk(lang)}
+                      className={`px-2.5 py-1 rounded capitalize font-medium ${
+                        selectedSdk === lang
+                          ? "bg-subtle text-ink"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {lang === "curl" ? "cURL" : lang}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="relative">
+                <pre className="bg-code border border-line rounded-lg p-4 font-mono text-xs text-ink-secondary overflow-x-auto leading-relaxed">
+                  {activeSnippet}
+                </pre>
                 <button
-                  onClick={() => setSelectedSdk("typescript")}
-                  className={`px-3 py-1.5 rounded-md font-medium transition-all ${
-                    selectedSdk === "typescript" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
-                  }`}
+                  onClick={() => {
+                    navigator.clipboard.writeText(activeSnippet);
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 1800);
+                  }}
+                  className="btn-secondary absolute right-3 top-3 px-2 py-1 text-[11px] inline-flex items-center space-x-1"
                 >
-                  TypeScript / Node
+                  {copiedCode ? (
+                    <Check className="w-3 h-3 text-accent" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>{copiedCode ? "Copied" : "Copy"}</span>
                 </button>
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                <span className="text-xs text-ink-muted">
+                  Send a test event to confirm backend connectivity.
+                </span>
                 <button
-                  onClick={() => setSelectedSdk("curl")}
-                  className={`px-3 py-1.5 rounded-md font-medium transition-all ${
-                    selectedSdk === "curl" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
-                  }`}
+                  onClick={handleSendTestPing}
+                  disabled={verifying}
+                  className="btn-primary text-xs px-4 py-2 inline-flex items-center space-x-1.5 disabled:opacity-50"
                 >
-                  cURL / REST API
+                  <RefreshCw className={`w-3.5 h-3.5 ${verifying ? "animate-spin" : ""}`} />
+                  <span>{verifying ? "Sending..." : "Send Test Ping"}</span>
                 </button>
               </div>
             </div>
+          )}
 
-            {/* Code Box */}
-            <div className="relative">
-              <pre className="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-200 overflow-x-auto leading-relaxed">
-                {selectedSdk === "python" && pythonSnippet}
-                {selectedSdk === "typescript" && tsSnippet}
-                {selectedSdk === "curl" && curlSnippet}
-              </pre>
-              <button
-                onClick={() => {
-                  const textToCopy =
-                    selectedSdk === "python"
-                      ? pythonSnippet
-                      : selectedSdk === "typescript"
-                      ? tsSnippet
-                      : curlSnippet;
-                  navigator.clipboard.writeText(textToCopy);
-                  setCopiedCode(true);
-                  setTimeout(() => setCopiedCode(false), 2000);
-                }}
-                className="absolute right-3 top-3 p-1.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded-lg border border-slate-800 text-xs flex items-center space-x-1"
-              >
-                {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span className="text-[10px]">{copiedCode ? "Copied" : "Copy"}</span>
-              </button>
-            </div>
-
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <span className="text-xs text-slate-400">
-                Ready to test? Send a verification handshake ping to confirm backend ingestion.
-              </span>
-              <button
-                onClick={handleSendTestPing}
-                disabled={verifying}
-                className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 text-xs font-semibold bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 text-white px-5 py-2.5 rounded-xl shadow-lg shadow-emerald-500/20 transition-all disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${verifying ? "animate-spin" : ""}`} />
-                <span>{verifying ? "Verifying Ingestion..." : "Send Test Ping & Verify"}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 4: Success State */}
-        {step === 4 && (
-          <div className="space-y-6 text-center py-4">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto shadow-xl shadow-emerald-500/20 animate-in zoom-in-75 duration-200">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-
-            <div>
-              <h2 className="text-xl font-bold text-white tracking-tight">
-                Handshake Successful! First Trace Received
-              </h2>
-              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                Your project <strong>{projectName}</strong> is actively receiving and processing traces with PII redaction and latency attribution.
-              </p>
-            </div>
-
-            {verifiedTrace && (
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 max-w-lg mx-auto text-left font-mono text-xs space-y-2">
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>TRACE ID:</span>
-                  <span className="text-indigo-400">{verifiedTrace.id}</span>
-                </div>
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>STATUS:</span>
-                  <span className="text-emerald-400 font-bold">{verifiedTrace.status}</span>
-                </div>
-                <div className="flex items-center justify-between text-slate-400">
-                  <span>LATENCY:</span>
-                  <span className="text-slate-200">{verifiedTrace.latency_ms} ms</span>
-                </div>
+          {step === 4 && (
+            <div className="space-y-5 text-center py-4">
+              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+              <div>
+                <h2 className="text-base font-semibold text-ink">
+                  First trace received
+                </h2>
+                <p className="text-xs text-ink-secondary mt-1">
+                  <strong>{projectName}</strong> is connected and logging telemetry.
+                </p>
               </div>
-            )}
 
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Link
-                href="/traces"
-                className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-xl shadow-lg shadow-indigo-600/30 transition-all"
-              >
-                <span>Open Trace Explorer</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
+              {verifiedTrace && (
+                <div className="bg-code border border-line rounded-lg p-4 max-w-md mx-auto text-left font-mono text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">Trace ID</span>
+                    <span className="text-ink">{verifiedTrace.id.slice(0, 14)}...</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">Status</span>
+                    <span className="text-emerald-500">{verifiedTrace.status}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">Latency</span>
+                    <span className="text-ink">{verifiedTrace.latency_ms} ms</span>
+                  </div>
+                </div>
+              )}
 
-              <Link
-                href="/dashboard"
-                className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 text-xs font-medium bg-slate-950 hover:bg-slate-900 border border-slate-800 text-slate-300 px-6 py-3 rounded-xl transition-colors"
-              >
-                <span>Go to Dashboard</span>
-              </Link>
+              <div className="flex items-center justify-center space-x-3 pt-2">
+                <Link
+                  href="/traces"
+                  className="btn-primary text-xs px-4 py-2 inline-flex items-center space-x-1.5"
+                >
+                  <span>Inspect in Traces</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <Link href="/dashboard" className="btn-secondary text-xs px-4 py-2">
+                  Go to Overview
+                </Link>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-    </div>
+          )}
+        </div>
+      </main>
+    </>
   );
 }

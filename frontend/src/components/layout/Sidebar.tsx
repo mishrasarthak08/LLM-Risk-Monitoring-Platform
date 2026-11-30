@@ -1,169 +1,191 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Activity,
   FileCode2,
-  Database,
-  GitCompare,
-  Waves,
-  Scale,
-  ShieldCheck,
-  FileText,
-  FolderKanban,
-  ChevronRight,
-  Globe,
+  FlaskConical,
+  Settings,
+  ChevronsUpDown,
+  Check,
   Sparkles,
-  BookOpen,
-  KeyRound,
+  ArrowUpRight,
+  Menu,
+  X,
 } from "lucide-react";
+import { BrandMark } from "@/components/ui/BrandMark";
+import { useProject } from "@/components/providers/ProjectContext";
 
-interface NavGroup {
-  category: string;
-  items: {
-    label: string;
-    href: string;
-    icon: React.ElementType;
-    badge?: string;
-  }[];
-}
-
-const navGroups: NavGroup[] = [
-  {
-    category: "WORKSPACE",
-    items: [
-      { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
-      { label: "Projects & Keys", href: "/projects", icon: FolderKanban },
-    ],
-  },
-  {
-    category: "OBSERVABILITY",
-    items: [
-      { label: "Trace Explorer", href: "/traces", icon: Activity },
-    ],
-  },
-  {
-    category: "QUALITY",
-    items: [
-      { label: "Evaluation Studio", href: "/evaluations", icon: Sparkles },
-      { label: "Golden Datasets", href: "/datasets", icon: Database },
-      { label: "Prompt Registry", href: "/prompts", icon: FileCode2 },
-      { label: "Regression CI Gate", href: "/regressions", icon: GitCompare },
-    ],
-  },
-  {
-    category: "RELIABILITY",
-    items: [
-      { label: "Drift Monitoring", href: "/drift", icon: Waves, badge: "1 Alert" },
-    ],
-  },
-  {
-    category: "GOVERNANCE",
-    items: [
-      { label: "Judge Calibration", href: "/calibration", icon: Scale },
-      { label: "Cryptographic Audit", href: "/audit", icon: ShieldCheck },
-      { label: "Governance Dossier", href: "/reports", icon: FileText },
-    ],
-  },
+const primaryNav = [
+  { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Traces", href: "/traces", icon: Activity },
+  { label: "Prompts", href: "/prompts", icon: FileCode2 },
+  { label: "Evaluations", href: "/evaluations", icon: FlaskConical },
+  { label: "Projects & Keys", href: "/projects", icon: Settings },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { projects, activeProject, setActiveProject } = useProject();
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
-  return (
-    <aside className="w-64 bg-slate-950 border-r border-slate-800 flex flex-col h-screen fixed left-0 top-0 z-40 select-none">
-      {/* Brand Header */}
-      <div className="h-16 px-5 border-b border-slate-800 flex items-center justify-between">
+  const navContent = (
+    <div className="flex flex-col h-full bg-surface border-r border-line select-none">
+      {/* Top Brand */}
+      <div className="h-14 px-4 border-b border-line flex items-center justify-between shrink-0">
         <Link href="/dashboard" className="flex items-center space-x-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <ShieldCheck className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <span className="font-bold tracking-tight text-white text-base">VERITAS AI</span>
-            <span className="block text-[10px] text-slate-400 font-medium uppercase tracking-wider">Model Governance</span>
-          </div>
+          <BrandMark className="w-6 h-6" />
+          <span className="font-semibold tracking-tight text-sm text-ink">
+            Veritas
+          </span>
         </Link>
+        <button
+          onClick={() => setMobileOpen(false)}
+          className="lg:hidden p-1 text-ink-muted hover:text-ink"
+          aria-label="Close navigation"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
-      {/* Workspace Indicator */}
-      <div className="px-3 pt-3 pb-2">
-        <Link
-          href="/projects"
-          className="bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between text-xs text-slate-300 transition-colors"
+      {/* Real Active Project Switcher */}
+      <div className="px-3 pt-3 pb-2 relative">
+        <button
+          type="button"
+          onClick={() => setSwitcherOpen((o) => !o)}
+          className="w-full px-2.5 py-2 rounded-lg border border-line bg-canvas hover:border-line-strong flex items-center justify-between text-xs transition-colors"
         >
           <div className="flex items-center space-x-2 truncate">
-            <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <span className="truncate font-medium text-slate-200">Commercial Credit Copilot</span>
+            <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+            <span className="truncate font-medium text-ink">
+              {activeProject ? activeProject.name : "Select project"}
+            </span>
           </div>
-          <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-mono">PROD</span>
-        </Link>
+          <ChevronsUpDown className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+        </button>
+
+        {switcherOpen && (
+          <div className="absolute left-3 right-3 mt-1.5 bg-surface border border-line-strong rounded-lg shadow-lg p-1 z-50 max-h-56 overflow-y-auto">
+            {projects.length === 0 ? (
+              <div className="px-2.5 py-2 text-[11px] text-ink-muted">
+                No projects yet
+              </div>
+            ) : (
+              projects.map((p) => {
+                const isSelected = activeProject?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveProject(p);
+                      setSwitcherOpen(false);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between transition-colors ${
+                      isSelected
+                        ? "bg-subtle text-ink font-medium"
+                        : "text-ink-secondary hover:bg-subtle/60 hover:text-ink"
+                    }`}
+                  >
+                    <span className="truncate">{p.name}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+                  </button>
+                );
+              })
+            )}
+            <Link
+              href="/projects"
+              onClick={() => setSwitcherOpen(false)}
+              className="mt-1 pt-1 border-t border-line block px-2.5 py-1.5 text-[11px] font-medium text-ink-secondary hover:text-ink"
+            >
+              Manage projects &rarr;
+            </Link>
+          </div>
+        )}
       </div>
 
-      {/* Navigation Groups */}
-      <nav className="flex-1 px-3 py-1 space-y-4 overflow-y-auto">
-        {navGroups.map((group) => (
-          <div key={group.category} className="space-y-1">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-2 pt-1 pb-0.5">
-              {group.category}
-            </div>
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                    isActive
-                      ? "bg-indigo-600/15 text-indigo-400 border border-indigo-500/30"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-indigo-400" : "text-slate-400"}`} />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span className="text-[10px] bg-amber-500/20 text-amber-400 border border-amber-500/30 px-1.5 py-0.5 rounded-full font-medium">
-                      {item.badge}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+      {/* Primary Navigation */}
+      <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-auto">
+        {primaryNav.map((item) => {
+          const Icon = item.icon;
+          const isActive = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setMobileOpen(false)}
+              className={`flex items-center space-x-2.5 px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                isActive
+                  ? "bg-subtle text-ink font-medium"
+                  : "text-ink-secondary hover:text-ink hover:bg-subtle/50"
+              }`}
+            >
+              <Icon
+                className={`w-4 h-4 shrink-0 ${
+                  isActive ? "text-ink" : "text-ink-muted"
+                }`}
+              />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
       </nav>
 
-      {/* Public Marketing Link */}
-      <div className="px-3 py-2 border-t border-slate-900">
+      {/* Bottom Utility Links */}
+      <div className="p-3 border-t border-line space-y-0.5">
+        <Link
+          href="/onboarding"
+          onClick={() => setMobileOpen(false)}
+          className="flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-ink-secondary hover:text-ink hover:bg-subtle/50 transition-colors"
+        >
+          <span className="flex items-center space-x-2">
+            <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
+            <span>SDK Quickstart</span>
+          </span>
+        </Link>
         <Link
           href="/"
-          className="flex items-center justify-between px-3 py-2 text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 rounded-lg transition-colors group"
+          className="flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-ink-secondary hover:text-ink hover:bg-subtle/50 transition-colors"
         >
-          <div className="flex items-center space-x-2">
-            <Globe className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Public Website</span>
-          </div>
-          <ChevronRight className="w-3.5 h-3.5 text-slate-600 group-hover:text-slate-400 transition-colors" />
+          <span>Marketing site</span>
+          <ArrowUpRight className="w-3.5 h-3.5 text-ink-muted" />
         </Link>
       </div>
+    </div>
+  );
 
-      {/* Footer System Status */}
-      <div className="p-3 border-t border-slate-800 bg-slate-950/50">
-        <div className="flex items-center justify-between text-[11px] text-slate-400 px-2 py-1">
-          <div className="flex items-center space-x-2">
-            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="font-medium text-slate-300">SR 11-7 Controls</span>
+  return (
+    <>
+      {/* Mobile Menu Trigger */}
+      <button
+        type="button"
+        onClick={() => setMobileOpen(true)}
+        aria-label="Open navigation"
+        className="lg:hidden fixed bottom-4 right-4 z-50 p-3 rounded-full bg-primary-bg text-primary-fg shadow-lg border border-line"
+      >
+        <Menu className="w-5 h-5" />
+      </button>
+
+      {/* Mobile Overlay Drawer */}
+      {mobileOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+          onClick={() => setMobileOpen(false)}
+        >
+          <div className="w-60 h-full" onClick={(e) => e.stopPropagation()}>
+            {navContent}
           </div>
-          <span className="font-mono text-[10px] text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-1.5 py-0.5 rounded">
-            ACTIVE
-          </span>
         </div>
-      </div>
-    </aside>
+      )}
+
+      {/* Desktop Fixed Rail */}
+      <aside className="hidden lg:block w-56 h-screen fixed left-0 top-0 z-40">
+        {navContent}
+      </aside>
+    </>
   );
 }

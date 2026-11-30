@@ -1,6 +1,7 @@
 import React from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { CommandPalette } from "@/components/layout/CommandPalette";
+import { ProjectProvider } from "@/components/providers/ProjectContext";
 
 export default function AppLayout({
   children,
@@ -8,12 +9,14 @@ export default function AppLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen bg-slate-950 text-slate-100">
-      <Sidebar />
-      <div className="flex-1 ml-64 flex flex-col min-w-0 bg-slate-950">
-        <CommandPalette />
-        {children}
+    <ProjectProvider>
+      <div className="flex min-h-screen bg-canvas text-ink">
+        <Sidebar />
+        <div className="flex-1 lg:ml-56 flex flex-col min-w-0 bg-canvas">
+          <CommandPalette />
+          {children}
+        </div>
       </div>
-    </div>
+    </ProjectProvider>
   );
 }

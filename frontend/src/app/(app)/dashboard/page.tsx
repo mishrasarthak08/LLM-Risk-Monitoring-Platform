@@ -1,301 +1,543 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/layout/Header";
+import { useProject } from "@/components/providers/ProjectContext";
 import { api } from "@/lib/api";
 import {
   Activity,
   AlertTriangle,
-  Scale,
-  GitCompare,
-  ShieldCheck,
   ArrowUpRight,
   CheckCircle2,
-  XCircle,
-  FileText,
   Clock,
   DollarSign,
+  GitCompare,
+  Terminal,
+  XCircle,
 } from "lucide-react";
 
 export default function OverviewPage() {
+  const { activeProject } = useProject();
   const [traces, setTraces] = useState<any[]>([]);
   const [regressions, setRegressions] = useState<any[]>([]);
-  const [driftEvents, setDriftEvents] = useState<any[]>([]);
-  const [auditStatus, setAuditStatus] = useState<any>(null);
+  const [alerts, setAlerts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
+  const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const [tracesData, regData, driftData, auditData] = await Promise.all([
-          api.getTraces("credit_memo_v1").catch(() => []),
-          api.getRegressions().catch(() => []),
-          api.getDriftEvents().catch(() => []),
-          api.verifyAuditChain().catch(() => ({ is_valid: true, total_records: 4 })),
-        ]);
-        setTraces(tracesData);
-        setRegressions(regData);
-        setDriftEvents(driftData);
-        setAuditStatus(auditData);
-      } catch (err) {
-        console.error("Failed to load overview data", err);
-      } finally {
-        setLoading(false);
-      }
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [tracesData, regData, alertData] = await Promise.all([
+        api.getTraces(undefined, undefined, 100).catch(() => []),
+        api.getRegressions().catch(() => []),
+        api.getAlerts().catch(() => []),
+      ]);
+      setTraces(Array.isArray(tracesData) ? tracesData : []);
+      setRegressions(Array.isArray(regData) ? regData : []);
+      setAlerts(Array.isArray(alertData) ? alertData : []);
+    } catch (err: any) {
+      setError(err.message || "Failed to load project metrics.");
+    } finally {
+      setLoading(false);
     }
-    loadData();
   }, []);
 
-  const totalTokens = traces.reduce((acc, t) => acc + (t.total_tokens || 0), 0);
-  const totalCost = traces.reduce((acc, t) => acc + (t.cost_usd || 0), 0);
-  const avgLatency = traces.length > 0 ? Math.round(traces.reduce((acc, t) => acc + (t.latency_ms || 0), 0) / traces.length) : 850;
-  const openAlerts = driftEvents.filter((e) => e.triage_status !== "RESOLVED");
+  useEffect(() => {
+    loadData();
+  }, [activeProject?.id, loadData]);
+
+  const metrics = useMemo(() => {
+    if (traces.length === 0) {
+      return {
+        totalRequests: 0,
+        avgLatency: null as number | null,
+        p95Latency: null as number | null,
+        totalTokens: 0,
+        totalCost: 0,
+        errorCount: 0,
+        errorRate: null as number | null,
+      };
+    }
+
+    const latencies = traces
+      .map((t) => Number(t.latency_ms || 0))
+      .sort((a, b) => a - b);
+    const avgLatency = Math.round(
+      latencies.reduce((sum, v) => sum + v, 0) / latencies.length
+    );
+    const p95Index = Math.min(
+      latencies.length - 1,
+      Math.floor(latencies.length * 0.95)
+    );
+    const p95Latency = latencies[p95Index];
+    const totalTokens = traces.reduce(
+      (sum, t) => sum + Number(t.total_tokens || 0),
+      0
+    );
+    const totalCost = traces.reduce(
+      (sum, t) => sum + Number(t.cost_usd || 0),
+      0
+    );
+    const errorCount = traces.filter((t) => t.status !== "SUCCESS").length;
+    const errorRate = Math.round((errorCount / traces.length) * 1000) / 10;
+
+    return {
+      totalRequests: traces.length,
+      avgLatency,
+      p95Latency,
+      totalTokens,
+      totalCost,
+      errorCount,
+      errorRate,
+    };
+  }, [traces]);
+
+  // Bucket recent traces chronologically into up to 12 smooth intervals
+  const chartBuckets = useMemo(() => {
+    if (traces.length === 0) return [];
+    const sorted = [...traces].sort(
+      (a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    );
+    const bucketCount = Math.min(12, Math.max(4, sorted.length));
+    const chunkSize = Math.ceil(sorted.length / bucketCount);
+    const buckets: {
+      label: string;
+      count: number;
+      avgLatency: number;
+      errors: number;
+    }[] = [];
+
+    for (let i = 0; i < sorted.length; i += chunkSize) {
+      const slice = sorted.slice(i, i + chunkSize);
+      const avgLat = Math.round(
+        slice.reduce((s, t) => s + Number(t.latency_ms || 0), 0) / slice.length
+      );
+      const errs = slice.filter((t) => t.status !== "SUCCESS").length;
+      const dt = new Date(slice[0].created_at);
+      buckets.push({
+        label: dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        count: slice.length,
+        avgLatency: avgLat,
+        errors: errs,
+      });
+    }
+    return buckets;
+  }, [traces]);
+
+  const openAlerts = alerts.filter((a) => a.triage_status !== "RESOLVED");
   const latestReg = regressions.length > 0 ? regressions[0] : null;
-  const isGateBlocked = latestReg ? latestReg.gate_decision === "BLOCK" : false;
-  const gateDecisionText = latestReg ? latestReg.gate_decision : "ALLOW";
-  const activeIncident = openAlerts.length > 0 ? openAlerts[0] : null;
+  const maxBucketLatency = Math.max(
+    1,
+    ...chartBuckets.map((b) => b.avgLatency)
+  );
+
+  const handleResolveAlert = async (alertId: string, status: string) => {
+    setUpdatingAlertId(alertId);
+    try {
+      await api.updateAlertStatus(
+        alertId,
+        status,
+        `Updated to ${status} from Overview console.`
+      );
+      await loadData();
+    } catch {
+      // ignore quietly or display inline if needed
+    } finally {
+      setUpdatingAlertId(null);
+    }
+  };
 
   return (
     <>
       <Header
-        title="Executive Overview"
-        subtitle="Operational metrics, gating status, and model risk compliance summary."
+        title="Overview"
+        subtitle={
+          activeProject
+            ? `Telemetry and evaluation status for ${activeProject.name}`
+            : "Workspace telemetry and recent activity"
+        }
       />
 
-      <main className="p-8 space-y-8">
-        {/* Top Metric Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {/* Active Drift Alerts */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Drift Alerts</span>
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-                <AlertTriangle className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-slate-100">{openAlerts.length}</span>
-              <span className="text-xs font-medium text-amber-400">Requires Triage</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">Spike detected in refusal rates</p>
+      <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
+        {error && (
+          <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-400">
+            {error}
           </div>
+        )}
 
-          {/* CI Gate Pass Rate */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">CI Regression Gate</span>
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                isGateBlocked
-                  ? "bg-rose-500/10 border border-rose-500/20 text-rose-400"
-                  : "bg-emerald-500/10 border border-emerald-500/20 text-emerald-400"
-              }`}>
-                <GitCompare className="w-4 h-4" />
+        {/* Empty Onboarding State when a new project has zero traces */}
+        {!loading && traces.length === 0 && (
+          <div className="surface-card p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center space-x-2 text-sm font-semibold text-ink">
+                <Terminal className="w-4 h-4 text-accent" />
+                <span>No traces recorded yet</span>
               </div>
+              <p className="text-xs text-ink-secondary max-w-xl">
+                Connect your application using an API key or run a test handshake event to start inspecting requests, latencies, and token costs.
+              </p>
             </div>
-            <div className="mt-3 flex items-baseline space-x-2">
-              <span className={`text-2xl font-bold ${isGateBlocked ? "text-rose-400" : "text-emerald-400"}`}>
-                {gateDecisionText}
-              </span>
-              <span className="text-xs text-slate-400">({latestReg ? latestReg.trigger : "main"})</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              {latestReg ? (latestReg.decision_reason || "Wilcoxon non-parametric check") : "No critical regressions detected"}
-            </p>
-          </div>
-
-          {/* Average Latency */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">P95 Inference Latency</span>
-              <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-slate-100">{avgLatency} ms</span>
-              <span className="text-xs text-emerald-400 font-medium">-14ms vs baseline</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">Multi-step chain execution</p>
-          </div>
-
-          {/* Cumulative Telemetry Cost */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Operating Cost</span>
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                <DollarSign className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-slate-100">${totalCost.toFixed(4)}</span>
-              <span className="text-xs text-slate-400">{traces.length} runs</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">{totalTokens.toLocaleString()} tokens accounted</p>
-          </div>
-        </div>
-
-        {/* Middle Two-Column Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Active Drift Incident Card */}
-          <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-              <div className="flex items-center space-x-2.5">
-                <div className={`w-2.5 h-2.5 rounded-full ${activeIncident ? "bg-rose-500 animate-ping" : "bg-emerald-500"}`} />
-                <h2 className="text-sm font-semibold text-slate-100">Live Production Drift Incident</h2>
-              </div>
-              <Link
-                href="/drift"
-                className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center space-x-1"
-              >
-                <span>Triage Workbench</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+            <div className="flex items-center space-x-2 shrink-0">
+              <Link href="/onboarding" className="btn-primary text-xs px-3.5 py-2">
+                Setup SDK
+              </Link>
+              <Link href="/projects" className="btn-secondary text-xs px-3.5 py-2">
+                API Keys
               </Link>
             </div>
+          </div>
+        )}
 
-            <div className="mt-5 space-y-4">
-              {activeIncident ? (
-                <>
-                  <div className="bg-slate-950 border border-slate-800 rounded-lg p-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono text-rose-400 font-semibold uppercase">
-                        {activeIncident.severity}: {activeIncident.metric_name} shift
-                      </span>
-                      <span className="bg-rose-950/60 text-rose-300 border border-rose-800/40 px-2 py-0.5 rounded text-[10px] font-mono">
-                        {activeIncident.p_value ? `p = ${activeIncident.p_value.toFixed(4)}` : `stat = ${activeIncident.statistic_value.toFixed(4)}`}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-300 mt-2">
-                      {activeIncident.test_type} statistical test detected a significant distributional shift in {activeIncident.feature_name}.
-                    </p>
-                    <div className="mt-3 pt-3 border-t border-slate-800/60 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Assigned: {activeIncident.acknowledged_by || "On-Call Risk Engineer"}</span>
-                      <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded font-mono">
-                        {activeIncident.triage_status}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-400 bg-slate-900 p-3 rounded-lg border border-slate-800">
-                    <strong className="text-slate-300">Triage Note:</strong> {activeIncident.resolution_notes || "Under active investigation by AI engineering."}
-                  </div>
-                </>
-              ) : (
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-6 text-center text-xs text-slate-400">
-                  <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto mb-2" />
-                  <span className="font-semibold text-slate-200 block">All Production Monitors Healthy</span>
-                  <span className="text-[11px] text-slate-500 mt-1 block">Continuous 24h rolling drift scans (PSI &lt; 0.10, KS p &gt; 0.05) report normal stability.</span>
-                </div>
+        {/* Top 4 KPIs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="surface-card p-4">
+            <div className="flex items-center justify-between text-xs text-ink-muted">
+              <span>Requests</span>
+              <Activity className="w-3.5 h-3.5" />
+            </div>
+            <div className="mt-2.5 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+                {loading ? "—" : metrics.totalRequests.toLocaleString()}
+              </span>
+              {traces.length > 0 && (
+                <span className="text-[11px] font-mono text-ink-secondary">
+                  Recent sample
+                </span>
               )}
             </div>
           </div>
 
-          {/* Model Risk Governance / SR 11-7 Mapping */}
-          <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-100">Federal Reserve SR 11-7 Controls Status</h2>
-              <Link
-                href="/reports"
-                className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center space-x-1"
-              >
-                <span>Export Dossier</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
+          <div className="surface-card p-4">
+            <div className="flex items-center justify-between text-xs text-ink-muted">
+              <span>Latency (Avg / P95)</span>
+              <Clock className="w-3.5 h-3.5" />
             </div>
+            <div className="mt-2.5 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+                {metrics.avgLatency !== null ? `${metrics.avgLatency} ms` : "—"}
+              </span>
+              {metrics.p95Latency !== null && (
+                <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
+                  P95: {metrics.p95Latency} ms
+                </span>
+              )}
+            </div>
+          </div>
 
-            <div className="mt-5 space-y-3">
-              {[
-                {
-                  control: "Ongoing Monitoring & Distributional Drift",
-                  status: "COMPLIANT",
-                  detail: "Continuous KS-test, Z-test, and PSI active on 24h rolling production windows.",
-                },
-                {
-                  control: "Independent Outcomes Analysis & Benchmarking",
-                  status: "COMPLIANT",
-                  detail: "Immutable golden sets evaluated via calibrated LLM-as-a-Judge (Cohen's κ = 0.825).",
-                },
-                {
-                  control: "Change Management & Gating",
-                  status: "COMPLIANT",
-                  detail: "Automated Wilcoxon signed-rank test and zero-tolerance blocking severity gates.",
-                },
-                {
-                  control: "Audit Trail Integrity & Non-Repudiation",
-                  status: "VERIFIED",
-                  detail: "Cryptographic SHA-256 hash-chain verified across all historical governance events.",
-                },
-              ].map((item, idx) => (
-                <div key={idx} className="bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-slate-200">{item.control}</span>
-                    <span className="bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 px-2 py-0.5 rounded text-[10px] font-mono font-semibold">
-                      {item.status}
-                    </span>
-                  </div>
-                  <p className="text-slate-400 text-[11px] mt-1">{item.detail}</p>
-                </div>
-              ))}
+          <div className="surface-card p-4">
+            <div className="flex items-center justify-between text-xs text-ink-muted">
+              <span>Estimated Spend</span>
+              <DollarSign className="w-3.5 h-3.5" />
+            </div>
+            <div className="mt-2.5 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+                {traces.length > 0 ? `$${metrics.totalCost.toFixed(4)}` : "—"}
+              </span>
+              <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
+                {metrics.totalTokens.toLocaleString()} tok
+              </span>
+            </div>
+          </div>
+
+          <div className="surface-card p-4">
+            <div className="flex items-center justify-between text-xs text-ink-muted">
+              <span>Errors & Refusals</span>
+              <AlertTriangle className="w-3.5 h-3.5" />
+            </div>
+            <div className="mt-2.5 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+                {metrics.errorRate !== null ? `${metrics.errorRate}%` : "—"}
+              </span>
+              {traces.length > 0 && (
+                <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
+                  {metrics.errorCount} non-200
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Recent Production Traces Table */}
-        <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-6">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-100">Recent Production Traces</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Real-time inference records with zero-overhead async logging.</p>
+        {/* Latency & Volume Chart + Alerts / Regression Status */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Chart Panel (7 cols) */}
+          <div className="lg:col-span-7 surface-card p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between pb-4 border-b border-line">
+              <div>
+                <h2 className="text-sm font-medium text-ink">
+                  Latency & Request Distribution
+                </h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Chronological latency buckets across captured traces
+                </p>
+              </div>
+              {hoveredBucket !== null && chartBuckets[hoveredBucket] && (
+                <div className="text-right font-mono text-[11px]">
+                  <span className="text-ink font-medium">
+                    {chartBuckets[hoveredBucket].avgLatency} ms
+                  </span>
+                  <span className="text-ink-muted ml-2">
+                    ({chartBuckets[hoveredBucket].count} req)
+                  </span>
+                </div>
+              )}
             </div>
+
+            {chartBuckets.length > 0 ? (
+              <div className="pt-5 pb-1">
+                <div className="relative h-44 flex items-end gap-2 pl-10 border-b border-line pb-2">
+                  {/* Subtle Y-axis reference lines */}
+                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-2 flex flex-col justify-between text-[10px] font-mono text-ink-muted">
+                    <div className="flex items-center">
+                      <span className="w-9 text-right pr-2 tabular-nums">{maxBucketLatency}</span>
+                      <div className="flex-1 border-t border-dashed border-line" />
+                    </div>
+                    <div className="flex items-center">
+                      <span className="w-9 text-right pr-2 tabular-nums">{Math.round(maxBucketLatency / 2)}</span>
+                      <div className="flex-1 border-t border-dashed border-line" />
+                    </div>
+                    <div className="flex items-center">
+                      <span className="w-9 text-right pr-2">0ms</span>
+                      <div className="flex-1" />
+                    </div>
+                  </div>
+
+                  {chartBuckets.map((b, i) => {
+                    const heightPct = Math.max(
+                      10,
+                      Math.round((b.avgLatency / maxBucketLatency) * 100)
+                    );
+                    const hasError = b.errors > 0;
+                    return (
+                      <div
+                        key={i}
+                        onMouseEnter={() => setHoveredBucket(i)}
+                        onMouseLeave={() => setHoveredBucket(null)}
+                        className="flex-1 flex flex-col items-center group cursor-pointer h-full justify-end relative z-10"
+                      >
+                        <div className="w-full relative flex items-end justify-center h-full">
+                          <div
+                            style={{ height: `${heightPct}%` }}
+                            className={`w-full max-w-[28px] rounded-t transition-all duration-150 ${
+                              hasError
+                                ? "bg-amber-500/75 group-hover:bg-amber-400"
+                                : "bg-accent/55 group-hover:bg-accent"
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2 pl-10 pt-2">
+                  {chartBuckets.map((b, i) => (
+                    <span
+                      key={i}
+                      className="flex-1 text-center text-[10px] font-mono text-ink-muted truncate"
+                    >
+                      {b.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="h-44 flex items-center justify-center text-xs text-ink-muted">
+                No trace latency series available yet.
+              </div>
+            )}
+          </div>
+
+          {/* Alerts & Latest Regression Check (5 cols) */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Active Alerts */}
+            <div className="surface-card p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium text-ink">
+                  Production Alerts
+                </h2>
+                <span className="text-[11px] font-mono text-ink-muted">
+                  {openAlerts.length} open
+                </span>
+              </div>
+
+              {openAlerts.length > 0 ? (
+                <div className="space-y-2.5">
+                  {openAlerts.slice(0, 2).map((alert) => (
+                    <div
+                      key={alert.id}
+                      className="p-3 rounded-lg border border-line bg-canvas text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-ink capitalize">
+                          {alert.metric_name.replace("_", " ")} shift
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                          {alert.triage_status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-secondary">
+                        Feature: <span className="font-mono">{alert.feature_name}</span>
+                        {alert.p_value !== null && alert.p_value !== undefined
+                          ? ` · p = ${Number(alert.p_value).toFixed(4)}`
+                          : ""}
+                      </p>
+                      <div className="flex items-center space-x-2 pt-1">
+                        <button
+                          onClick={() => handleResolveAlert(alert.id, "RESOLVED")}
+                          disabled={updatingAlertId === alert.id}
+                          className="btn-secondary text-[11px] px-2.5 py-1 disabled:opacity-50"
+                        >
+                          {updatingAlertId === alert.id ? "Updating..." : "Mark Resolved"}
+                        </button>
+                        <Link
+                          href={`/traces?feature=${encodeURIComponent(alert.feature_name)}`}
+                          className="text-[11px] text-ink-secondary hover:text-ink underline"
+                        >
+                          Inspect traces
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-4 rounded-lg border border-line bg-canvas flex items-center space-x-2.5 text-xs text-ink-secondary">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>All monitored endpoints are within normal variance.</span>
+                </div>
+              )}
+            </div>
+
+            {/* Latest Regression Check */}
+            <div className="surface-card p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium text-ink">
+                  Latest CI Comparison
+                </h2>
+                <Link
+                  href="/evaluations?tab=regressions"
+                  className="text-xs text-ink-secondary hover:text-ink inline-flex items-center space-x-1"
+                >
+                  <span>Details</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {latestReg ? (
+                <div className="p-3 rounded-lg border border-line bg-canvas text-xs space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-ink-secondary">
+                      {latestReg.trigger}
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                        latestReg.gate_decision === "BLOCK"
+                          ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                          : "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                      }`}
+                    >
+                      {latestReg.gate_decision}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink-muted line-clamp-2">
+                    {latestReg.decision_reason || "Automated benchmark comparison"}
+                  </p>
+                </div>
+              ) : (
+                <div className="p-4 rounded-lg border border-line bg-canvas flex items-center space-x-2.5 text-xs text-ink-muted">
+                  <GitCompare className="w-4 h-4 shrink-0" />
+                  <span>No CI regression runs recorded yet.</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Recent Traces Table */}
+        <div className="surface-card overflow-hidden">
+          <div className="px-5 py-4 border-b border-line flex items-center justify-between">
+            <h2 className="text-sm font-medium text-ink">Recent Traces</h2>
             <Link
               href="/traces"
-              className="text-xs text-indigo-400 hover:text-indigo-300 font-medium flex items-center space-x-1"
+              className="text-xs text-ink-secondary hover:text-ink inline-flex items-center space-x-1"
             >
-              <span>View All Traces</span>
+              <span>View all</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-950/80 text-slate-400 font-medium border-b border-slate-800">
-                <tr>
-                  <th className="py-2.5 px-3">Trace ID</th>
-                  <th className="py-2.5 px-3">Feature</th>
-                  <th className="py-2.5 px-3">Tokens</th>
-                  <th className="py-2.5 px-3">Cost</th>
-                  <th className="py-2.5 px-3">Latency</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
-                {traces.slice(0, 5).map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-900/40">
-                    <td className="py-2.5 px-3 text-slate-300 font-medium">{t.id.slice(0, 8)}...</td>
-                    <td className="py-2.5 px-3 text-slate-400 font-sans">{t.feature_name}</td>
-                    <td className="py-2.5 px-3 text-slate-300">{t.total_tokens}</td>
-                    <td className="py-2.5 px-3 text-slate-300">${t.cost_usd.toFixed(6)}</td>
-                    <td className="py-2.5 px-3 text-slate-300">{t.latency_ms} ms</td>
-                    <td className="py-2.5 px-3">
-                      {t.status === "SUCCESS" ? (
-                        <span className="text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-1.5 py-0.5 rounded font-sans text-[10px]">
-                          SUCCESS
-                        </span>
-                      ) : (
-                        <span className="text-rose-400 bg-rose-950/60 border border-rose-800/40 px-1.5 py-0.5 rounded font-sans text-[10px]">
-                          {t.status}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-500 font-sans">
-                      {new Date(t.created_at).toLocaleTimeString()}
-                    </td>
+          {traces.length === 0 ? (
+            <div className="p-8 text-center text-xs text-ink-muted">
+              Traces will appear here as soon as requests are logged to this project.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-subtle/60 text-ink-muted border-b border-line">
+                  <tr>
+                    <th className="py-2.5 px-3 sm:px-5 font-medium">Trace ID</th>
+                    <th className="py-2.5 px-3 sm:px-4 font-medium">Feature</th>
+                    <th className="hidden md:table-cell py-2.5 px-4 font-medium">Tokens</th>
+                    <th className="hidden sm:table-cell py-2.5 px-4 font-medium">Est. Cost</th>
+                    <th className="py-2.5 px-3 sm:px-4 font-medium">Latency</th>
+                    <th className="py-2.5 px-3 sm:px-4 font-medium">Status</th>
+                    <th className="hidden sm:table-cell py-2.5 px-5 font-medium text-right">Time</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {traces.slice(0, 8).map((t) => (
+                    <tr
+                      key={t.id}
+                      className="hover:bg-subtle/40 transition-colors"
+                    >
+                      <td className="py-2.5 px-3 sm:px-5 font-mono">
+                        <Link
+                          href={`/traces?id=${t.id}`}
+                          className="text-ink hover:underline"
+                        >
+                          {t.id.slice(0, 8)}...
+                        </Link>
+                      </td>
+                      <td className="py-2.5 px-3 sm:px-4 text-ink-secondary max-w-[120px] sm:max-w-none truncate">
+                        {t.feature_name}
+                      </td>
+                      <td className="hidden md:table-cell py-2.5 px-4 font-mono text-ink-secondary tabular-nums">
+                        {t.total_tokens || 0}
+                      </td>
+                      <td className="hidden sm:table-cell py-2.5 px-4 font-mono text-ink-secondary tabular-nums">
+                        ${Number(t.cost_usd ?? 0).toFixed(6)}
+                      </td>
+                      <td className="py-2.5 px-3 sm:px-4 font-mono text-ink-secondary tabular-nums whitespace-nowrap">
+                        {t.latency_ms} ms
+                      </td>
+                      <td className="py-2.5 px-3 sm:px-4">
+                        {t.status === "SUCCESS" ? (
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            <span>OK</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                            <XCircle className="w-2.5 h-2.5" />
+                            <span>{t.status}</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="hidden sm:table-cell py-2.5 px-5 text-right text-ink-muted tabular-nums">
+                        {new Date(t.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </main>
     </>
