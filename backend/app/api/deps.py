@@ -48,7 +48,7 @@ def get_current_project(
     current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ) -> Project:
-    """Resolves project context via X-API-Key or X-Project-ID or first available project."""
+    """Resolves project context via X-API-Key or X-Project-ID or active user's org project."""
     # 1. API Key Authentication
     if x_api_key:
         hashed = hash_api_key(x_api_key)
@@ -58,17 +58,35 @@ def get_current_project(
             db.commit()
             return key_record.project
 
-    # 2. Header Project ID
+    # Determine allowed organization IDs if user is authenticated
+    user_org_ids = None
+    if current_user and current_user.memberships:
+        user_org_ids = [m.organization_id for m in current_user.memberships]
+
+    # 2. Header Project ID (enforcing org isolation when authenticated)
     if x_project_id:
         try:
             p_uuid = uuid.UUID(x_project_id)
-            project = db.query(Project).filter(Project.id == p_uuid).first()
+            query = db.query(Project).filter(Project.id == p_uuid)
+            if user_org_ids is not None:
+                query = query.filter(Project.organization_id.in_(user_org_ids))
+            project = query.first()
             if project:
                 return project
         except ValueError:
             pass
 
-    # 3. Default or First Project
+    # 3. Authenticated User's First Project (never fall back to another tenant's demo project)
+    if user_org_ids is not None:
+        user_proj = db.query(Project).filter(Project.organization_id.in_(user_org_ids)).first()
+        if user_proj:
+            return user_proj
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No projects found in your organization. Create a project first."
+        )
+
+    # 4. Unauthenticated Demo / Development Fallback
     default_p = db.query(Project).filter(Project.slug == "credit-memo-underwriting").first()
     if default_p:
         return default_p

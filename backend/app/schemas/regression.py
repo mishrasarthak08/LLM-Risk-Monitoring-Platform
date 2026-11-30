@@ -11,9 +11,17 @@ class RegressionRunRequest(BaseModel):
     baseline_prompt_version_id: uuid.UUID
     candidate_prompt_version_id: uuid.UUID
     dataset_version_id: uuid.UUID
-    evaluator_version_id: uuid.UUID
+    evaluator_version_id: Optional[uuid.UUID] = None
     trigger: str = "github_pr"
     ci_run_url: Optional[str] = None
+
+
+class SuiteEvalRequest(BaseModel):
+    dataset_version_id: uuid.UUID
+    prompt_version_id: Optional[uuid.UUID] = None
+    name: str = "Evaluation Suite"
+    evaluator_type: str = "deterministic"  # deterministic | llm_judge
+    dimensions: List[str] = ["deterministic_criteria", "factual_accuracy", "policy_compliance"]
 
 
 class RegressionCaseResultOut(BaseModel):

@@ -83,37 +83,38 @@ def test_dashboard_aggregations(db_session):
     db_session.add(event)
     db_session.commit()
 
-    # 4. Execute Dashboard Queries
-    sql_daily_stats = text("""
-        SELECT 
-            DATE(created_at) as day,
-            SUM(cost_usd) as total_cost,
-            COUNT(*) as total_requests,
-            SUM(CASE WHEN status = 'ERROR' THEN 1 ELSE 0 END) as error_count
-        FROM traces
-        WHERE project_id = :proj_id
-        GROUP BY DATE(created_at)
-        ORDER BY day DESC
-    """)
-    res = db_session.execute(sql_daily_stats, {"proj_id": project.id}).fetchall()
+    try:
+        # 4. Execute Dashboard Queries
+        sql_daily_stats = text("""
+            SELECT 
+                DATE(created_at AT TIME ZONE 'UTC') as day,
+                SUM(cost_usd) as total_cost,
+                COUNT(*) as total_requests,
+                SUM(CASE WHEN status = 'ERROR' THEN 1 ELSE 0 END) as error_count
+            FROM traces
+            WHERE project_id = :proj_id
+            GROUP BY DATE(created_at AT TIME ZONE 'UTC')
+            ORDER BY day DESC
+        """)
+        res = db_session.execute(sql_daily_stats, {"proj_id": project.id}).fetchall()
 
-    today_stats = [r for r in res if r.day == now.date()][0]
-    assert float(today_stats.total_cost) == 0.10
-    assert today_stats.total_requests == 3
-    assert today_stats.error_count == 1
+        today_stats = [r for r in res if r.day == now.date()][0]
+        assert float(today_stats.total_cost) == 0.10
+        assert today_stats.total_requests == 3
+        assert today_stats.error_count == 1
 
-    # Query B: Open Drift Events
-    sql_drift = text("""
-        SELECT COUNT(*) as open_events
-        FROM drift_events
-        WHERE project_id = :proj_id AND triage_status = 'OPEN'
-    """)
-    res_drift = db_session.execute(sql_drift, {"proj_id": project.id}).fetchone()
-    assert res_drift.open_events == 1
-
-    # Clean up test tenant
-    db_session.query(Trace).filter_by(project_id=project.id).delete()
-    db_session.query(DriftEvent).filter_by(project_id=project.id).delete()
-    db_session.query(Project).filter_by(id=project.id).delete()
-    db_session.query(Organization).filter_by(id=org.id).delete()
-    db_session.commit()
+        # Query B: Open Drift Events
+        sql_drift = text("""
+            SELECT COUNT(*) as open_events
+            FROM drift_events
+            WHERE project_id = :proj_id AND triage_status = 'OPEN'
+        """)
+        res_drift = db_session.execute(sql_drift, {"proj_id": project.id}).fetchone()
+        assert res_drift.open_events == 1
+    finally:
+        # Clean up test tenant
+        db_session.query(Trace).filter_by(project_id=project.id).delete()
+        db_session.query(DriftEvent).filter_by(project_id=project.id).delete()
+        db_session.query(Project).filter_by(id=project.id).delete()
+        db_session.query(Organization).filter_by(id=org.id).delete()
+        db_session.commit()

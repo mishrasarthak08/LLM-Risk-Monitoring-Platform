@@ -26,7 +26,10 @@ def list_projects(
     if current_user and current_user.memberships:
         org_ids = [m.organization_id for m in current_user.memberships]
         return db.query(Project).filter(Project.organization_id.in_(org_ids)).all()
-    return db.query(Project).all()
+    demo_org = db.query(Organization).filter(Organization.slug == "global-horizon-bank").first()
+    if demo_org:
+        return db.query(Project).filter(Project.organization_id == demo_org.id).all()
+    return db.query(Project).limit(10).all()
 
 
 @router.post("", response_model=ProjectOut)
@@ -39,7 +42,10 @@ def create_project(
     if current_user and current_user.memberships:
         org_id = current_user.memberships[0].organization_id
     else:
-        org = db.query(Organization).first()
+        org = (
+            db.query(Organization).filter(Organization.slug == "global-horizon-bank").first()
+            or db.query(Organization).first()
+        )
         if not org:
             org = Organization(id=uuid.uuid4(), name="Default Org", slug="default-org")
             db.add(org)
@@ -63,27 +69,44 @@ def create_project(
     return proj
 
 
-@router.get("/{project_id}", response_model=ProjectOut)
-def get_project(project_id: uuid.UUID, db: Session = Depends(get_db)):
-    proj = db.query(Project).filter(Project.id == project_id).first()
+def _get_accessible_project(db: Session, project_id: uuid.UUID, current_user: Optional[User]) -> Project:
+    query = db.query(Project).filter(Project.id == project_id)
+    if current_user and current_user.memberships:
+        org_ids = [m.organization_id for m in current_user.memberships]
+        query = query.filter(Project.organization_id.in_(org_ids))
+    proj = query.first()
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
     return proj
 
 
+@router.get("/{project_id}", response_model=ProjectOut)
+def get_project(
+    project_id: uuid.UUID,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    return _get_accessible_project(db, project_id, current_user)
+
+
 @router.get("/{project_id}/api-keys", response_model=List[APIKeyOut])
-def list_project_api_keys(project_id: uuid.UUID, db: Session = Depends(get_db)):
-    proj = db.query(Project).filter(Project.id == project_id).first()
-    if not proj:
-        raise HTTPException(status_code=404, detail="Project not found.")
+def list_project_api_keys(
+    project_id: uuid.UUID,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    _get_accessible_project(db, project_id, current_user)
     return db.query(APIKey).filter(APIKey.project_id == project_id).order_by(APIKey.created_at.desc()).all()
 
 
 @router.post("/{project_id}/api-keys", response_model=APIKeyOut)
-def create_project_api_key(project_id: uuid.UUID, key_in: APIKeyCreate, db: Session = Depends(get_db)):
-    proj = db.query(Project).filter(Project.id == project_id).first()
-    if not proj:
-        raise HTTPException(status_code=404, detail="Project not found.")
+def create_project_api_key(
+    project_id: uuid.UUID,
+    key_in: APIKeyCreate,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    _get_accessible_project(db, project_id, current_user)
 
     raw_key, prefix, hashed = generate_api_key()
     api_key = APIKey(
@@ -104,7 +127,13 @@ def create_project_api_key(project_id: uuid.UUID, key_in: APIKeyCreate, db: Sess
 
 
 @router.delete("/{project_id}/api-keys/{key_id}")
-def revoke_project_api_key(project_id: uuid.UUID, key_id: uuid.UUID, db: Session = Depends(get_db)):
+def revoke_project_api_key(
+    project_id: uuid.UUID,
+    key_id: uuid.UUID,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    _get_accessible_project(db, project_id, current_user)
     key_record = db.query(APIKey).filter(APIKey.id == key_id, APIKey.project_id == project_id).first()
     if not key_record:
         raise HTTPException(status_code=404, detail="API Key not found.")
@@ -114,10 +143,12 @@ def revoke_project_api_key(project_id: uuid.UUID, key_id: uuid.UUID, db: Session
 
 
 @router.post("/{project_id}/test-event", response_model=TraceOut)
-def send_test_event(project_id: uuid.UUID, db: Session = Depends(get_db)):
-    proj = db.query(Project).filter(Project.id == project_id).first()
-    if not proj:
-        raise HTTPException(status_code=404, detail="Project not found.")
+def send_test_event(
+    project_id: uuid.UUID,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    proj = _get_accessible_project(db, project_id, current_user)
 
     trace = ingest_trace(
         db=db,

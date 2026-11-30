@@ -83,6 +83,8 @@ def create_prompt_version(
     db.add(version)
 
     if publish:
+        db.query(PromptVersion).filter(PromptVersion.prompt_id == prompt_id).update({"is_published": False})
+        version.is_published = True
         prompt = db.query(Prompt).filter(Prompt.id == prompt_id).first()
         if prompt:
             prompt.active_version_id = version.id
@@ -119,9 +121,11 @@ def diff_prompt_versions(
     if not v_a or not v_b:
         raise ValueError("One or both prompt versions not found.")
 
+    lines_a = [f"{line}\n" for line in v_a.prompt_template.splitlines()]
+    lines_b = [f"{line}\n" for line in v_b.prompt_template.splitlines()]
     diff = list(difflib.unified_diff(
-        v_a.prompt_template.splitlines(keepends=True),
-        v_b.prompt_template.splitlines(keepends=True),
+        lines_a,
+        lines_b,
         fromfile=f"version_{v_a.version_label}",
         tofile=f"version_{v_b.version_label}"
     ))
@@ -131,4 +135,43 @@ def diff_prompt_versions(
         "version_b": {"id": str(v_b.id), "label": v_b.version_label, "hash": v_b.content_hash},
         "diff_text": "".join(diff)
     }
+
+
+def publish_prompt_version(
+    db: Session,
+    project_id: uuid.UUID,
+    prompt_id: uuid.UUID,
+    version_id: uuid.UUID,
+    actor_email: str
+) -> PromptVersion:
+    prompt = db.query(Prompt).filter(Prompt.id == prompt_id, Prompt.project_id == project_id).first()
+    if not prompt:
+        raise ValueError("Prompt not found.")
+
+    version = db.query(PromptVersion).filter(
+        PromptVersion.id == version_id,
+        PromptVersion.prompt_id == prompt_id
+    ).first()
+    if not version:
+        raise ValueError("Prompt version not found.")
+
+    db.query(PromptVersion).filter(PromptVersion.prompt_id == prompt_id).update({"is_published": False})
+    version.is_published = True
+    prompt.active_version_id = version.id
+    db.commit()
+    db.refresh(version)
+
+    record_audit_event(
+        db=db,
+        project_id=project_id,
+        actor_email=actor_email,
+        event_type="PROMPT_PUBLISHED",
+        payload={
+            "prompt_id": str(prompt_id),
+            "version_id": str(version.id),
+            "version_label": version.version_label,
+            "content_hash": version.content_hash,
+        }
+    )
+    return version
 

@@ -20,7 +20,8 @@ from backend.app.schemas.prompt import (
 from backend.app.services.prompt_service import (
     create_or_get_prompt,
     create_prompt_version,
-    diff_prompt_versions
+    diff_prompt_versions,
+    publish_prompt_version
 )
 from backend.app.api.deps import get_current_project, get_current_user
 
@@ -98,3 +99,24 @@ def diff_versions(diff_req: DiffRequest, db: Session = Depends(get_db)):
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{prompt_id}/versions/{version_id}/publish", response_model=PromptVersionOut)
+def publish_version(
+    prompt_id: uuid.UUID,
+    version_id: uuid.UUID,
+    project: Project = Depends(get_current_project),
+    current_user: Optional[User] = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    author_email = current_user.email if current_user else "engineer@veritas.local"
+    try:
+        return publish_prompt_version(
+            db=db,
+            project_id=project.id,
+            prompt_id=prompt_id,
+            version_id=version_id,
+            actor_email=author_email
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))

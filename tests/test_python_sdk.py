@@ -14,6 +14,7 @@ from veritas import Veritas, VeritasConfigurationError
 from backend.app.main import app
 from backend.app.core.database import SessionLocal
 from backend.app.models.tenant import Project, APIKey, Organization
+from backend.app.models import Trace, Span, AuditEvent
 from backend.app.core.security import generate_api_key
 
 client = TestClient(app)
@@ -22,7 +23,7 @@ client = TestClient(app)
 @pytest.fixture(scope="module")
 def setup_sdk_project():
     db = SessionLocal()
-    org = db.query(Organization).first()
+    org = db.query(Organization).filter(Organization.slug == "global-horizon-bank").first() or db.query(Organization).first()
     if not org:
         org = Organization(id=uuid.uuid4(), name="SDK Test Org", slug="sdk-test-org")
         db.add(org)
@@ -51,8 +52,18 @@ def setup_sdk_project():
     db.commit()
 
     db_key = raw_key
-    yield proj, db_key
-    db.close()
+    try:
+        yield proj, db_key
+    finally:
+        trace_ids = [t.id for t in db.query(Trace.id).filter(Trace.project_id == proj.id).all()]
+        if trace_ids:
+            db.query(Span).filter(Span.trace_id.in_(trace_ids)).delete(synchronize_session=False)
+        db.query(Trace).filter(Trace.project_id == proj.id).delete(synchronize_session=False)
+        db.query(APIKey).filter(APIKey.project_id == proj.id).delete(synchronize_session=False)
+        db.query(AuditEvent).filter(AuditEvent.project_id == proj.id).delete(synchronize_session=False)
+        db.query(Project).filter(Project.id == proj.id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
 
 
 def test_veritas_sdk_configuration():

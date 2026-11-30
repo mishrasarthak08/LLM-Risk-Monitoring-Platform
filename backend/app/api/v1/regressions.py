@@ -10,8 +10,9 @@ from sqlalchemy import desc
 from backend.app.core.database import get_db
 from backend.app.models.tenant import Project, User
 from backend.app.models.regression import RegressionRun
-from backend.app.schemas.regression import RegressionRunRequest, RegressionRunOut
-from backend.app.services.regression_service import execute_regression_run
+from backend.app.models.evaluator import EvaluationRun
+from backend.app.schemas.regression import RegressionRunRequest, RegressionRunOut, SuiteEvalRequest
+from backend.app.services.regression_service import execute_regression_run, execute_suite_evaluation
 from backend.app.providers.factory import get_llm_provider
 from backend.app.api.deps import get_current_project, get_current_user
 
@@ -51,6 +52,51 @@ async def trigger_regression_run(
             actor_email=actor_email
         )
         return run
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/evaluations")
+def list_suite_evaluations(
+    project: Project = Depends(get_current_project),
+    db: Session = Depends(get_db)
+):
+    runs = db.query(EvaluationRun).filter(
+        EvaluationRun.project_id == project.id
+    ).order_by(desc(EvaluationRun.created_at)).limit(20).all()
+    return [
+        {
+            "id": str(r.id),
+            "name": r.name,
+            "status": r.status,
+            "total_cases": r.total_cases,
+            "passed_cases": r.passed_cases,
+            "failed_cases": r.failed_cases,
+            "summary_metrics": r.summary_metrics,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in runs
+    ]
+
+
+@router.post("/evaluate-suite")
+async def run_suite_evaluation(
+    req: SuiteEvalRequest,
+    project: Project = Depends(get_current_project),
+    db: Session = Depends(get_db)
+):
+    provider = get_llm_provider()
+    try:
+        return await execute_suite_evaluation(
+            db=db,
+            project_id=project.id,
+            dataset_version_id=req.dataset_version_id,
+            provider=provider,
+            prompt_version_id=req.prompt_version_id,
+            name=req.name,
+            evaluator_type=req.evaluator_type,
+            dimensions=req.dimensions
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
