@@ -15,10 +15,12 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
+import { useToast } from "@/components/providers/ToastContext";
 import { API_BASE_URL, api } from "@/lib/api";
 
 export default function OnboardingPage() {
   const { refreshProjects, setActiveProject } = useProject();
+  const { toast } = useToast();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [projectName, setProjectName] = useState("AI Support Copilot");
   const [projectSlug, setProjectSlug] = useState("ai-support-copilot");
@@ -123,7 +125,7 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
         subtitle="Create a project, generate an API key, and capture your first trace"
       />
 
-      <main className="p-6 lg:p-8 max-w-3xl w-full mx-auto space-y-6">
+      <main className="p-6 lg:p-8 max-w-3xl w-full mx-auto space-y-6 animate-enter">
         <div className="flex items-center justify-between text-xs text-ink-muted">
           <div className="grid grid-cols-4 gap-2 flex-1 mr-4">
             {[
@@ -133,12 +135,16 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
               "4. Verify",
             ].map((label, idx) => {
               const stepNum = idx + 1;
+              const isCurrent = step === stepNum;
+              const isDone = step > stepNum;
               return (
                 <div
                   key={label}
-                  className={`px-3 py-2 rounded-lg border text-center font-medium ${
-                    step >= stepNum
-                      ? "bg-subtle border-line-strong text-ink"
+                  className={`px-3 py-2 rounded-lg border text-center font-medium transition-all duration-200 ${
+                    isCurrent
+                      ? "bg-primary-bg text-primary-fg border-transparent shadow-sm"
+                      : isDone
+                      ? "bg-sage/10 border-sage/30 text-sage"
                       : "bg-canvas border-line text-ink-muted"
                   }`}
                 >
@@ -147,24 +153,31 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
               );
             })}
           </div>
-          <Link href="/dashboard" className="hover:text-ink whitespace-nowrap">
+          <Link href="/dashboard" className="hover:text-ink whitespace-nowrap transition-colors">
             Skip &rarr;
           </Link>
         </div>
 
-        <div className="surface-card p-6 lg:p-8 space-y-6">
+        <div className="surface-card overflow-hidden animate-enter-1">
+          <div className="h-1 w-full bg-subtle">
+            <div
+              className="h-full bg-accent transition-all duration-300 ease-out"
+              style={{ width: `${step * 25}%` }}
+            />
+          </div>
+          <div className="p-6 lg:p-8 space-y-6">
           {error && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center space-x-2 text-xs text-rose-400">
+            <div className="p-3 rounded-lg bg-berry/10 border border-berry/25 flex items-center space-x-2 text-xs text-berry">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {step === 1 && (
-            <form onSubmit={handleCreateProject} className="space-y-5">
+            <form onSubmit={handleCreateProject} className="space-y-5 animate-panel">
               <div>
                 <h2 className="text-base font-semibold text-ink flex items-center space-x-2">
-                  <FolderPlus className="w-4 h-4 text-ink-muted" />
+                  <FolderPlus className="w-4 h-4 text-accent" />
                   <span>Name your project</span>
                 </h2>
                 <p className="text-xs text-ink-secondary mt-1">
@@ -215,10 +228,10 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
           )}
 
           {step === 2 && (
-            <div className="space-y-5">
+            <div className="space-y-5 animate-panel">
               <div>
                 <h2 className="text-base font-semibold text-ink flex items-center space-x-2">
-                  <Key className="w-4 h-4 text-ink-muted" />
+                  <Key className="w-4 h-4 text-ochre" />
                   <span>Your API Key</span>
                 </h2>
                 <p className="text-xs text-ink-secondary mt-1">
@@ -234,12 +247,13 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
                   onClick={() => {
                     if (apiKey) navigator.clipboard.writeText(apiKey);
                     setCopiedKey(true);
+                    toast({ title: "API key copied", tone: "success" });
                     setTimeout(() => setCopiedKey(false), 1800);
                   }}
                   className="ml-3 btn-secondary p-1.5 shrink-0"
                 >
                   {copiedKey ? (
-                    <Check className="w-3.5 h-3.5 text-accent" />
+                    <Check className="w-3.5 h-3.5 text-sage" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
@@ -324,11 +338,13 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
           )}
 
           {step === 4 && (
-            <div className="space-y-5 text-center py-4">
-              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+            <div className="space-y-5 text-center py-4 animate-panel">
+              <div className="w-12 h-12 rounded-2xl bg-sage/15 border border-sage/30 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6 text-sage" />
+              </div>
               <div>
-                <h2 className="text-base font-semibold text-ink">
-                  First trace received
+                <h2 className="text-xl font-serif tracking-tight text-ink">
+                  First trace <span className="italic text-sage">received</span>
                 </h2>
                 <p className="text-xs text-ink-secondary mt-1">
                   <strong>{projectName}</strong> is connected and logging telemetry.
@@ -343,7 +359,7 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-ink-muted">Status</span>
-                    <span className="text-emerald-500">{verifiedTrace.status}</span>
+                    <span className="text-sage">{verifiedTrace.status}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-ink-muted">Latency</span>
@@ -366,6 +382,7 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
               </div>
             </div>
           )}
+          </div>
         </div>
       </main>
     </>

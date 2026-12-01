@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
+import { useToast } from "@/components/providers/ToastContext";
 import { api } from "@/lib/api";
 import {
   CheckCircle2,
@@ -12,12 +13,14 @@ import {
   GitCompare,
   Play,
   Plus,
+  ShieldCheck,
   X,
   XCircle,
 } from "lucide-react";
 
 function EvaluationsContent() {
   const { activeProject } = useProject();
+  const { toast } = useToast();
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("tab");
   const [activeTab, setActiveTab] = useState<"runner" | "regressions" | "datasets">(
@@ -36,8 +39,8 @@ function EvaluationsContent() {
   const [regressions, setRegressions] = useState<any[]>([]);
   const [selectedReg, setSelectedReg] = useState<any | null>(null);
   const [pastSuites, setPastSuites] = useState<any[]>([]);
+  const [selectedPastSuiteId, setSelectedPastSuiteId] = useState<string>("");
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Tab 1: Eval Runner State
   const [evaluatorType, setEvaluatorType] = useState<"deterministic" | "llm_judge">("deterministic");
@@ -112,7 +115,9 @@ function EvaluationsContent() {
       setRegressions(rArr);
       setSelectedReg(rArr[0] || null);
 
-      setPastSuites(Array.isArray(suiteList) ? suiteList : []);
+      const sArr = Array.isArray(suiteList) ? suiteList : [];
+      setPastSuites(sArr);
+      if (sArr.length > 0) setSelectedPastSuiteId(sArr[0].id);
     } finally {
       setLoading(false);
     }
@@ -127,7 +132,7 @@ function EvaluationsContent() {
   const handleToggleRubric = (name: string) => {
     if (selectedRubrics.includes(name)) {
       if (selectedRubrics.length === 1) {
-        setNotice({ type: "error", text: "Keep at least one evaluation criterion selected." });
+        toast({ title: "Keep at least one criterion active", tone: "info" });
         return;
       }
       setSelectedRubrics(selectedRubrics.filter((r) => r !== name));
@@ -138,24 +143,37 @@ function EvaluationsContent() {
 
   const handleRunEvaluation = async () => {
     if (!activeDsVersion) {
-      setNotice({ type: "error", text: "Create or select a dataset with test cases first." });
+      toast({ title: "Create or select a dataset first", tone: "error" });
       return;
     }
-    setNotice(null);
     setRunningSuite(true);
     try {
+      const dims =
+        evaluatorType === "deterministic"
+          ? ["deterministic_criteria"]
+          : selectedRubrics;
       const res = await api.runSuiteEvaluation({
         dataset_version_id: activeDsVersion.id,
         prompt_version_id: selectedPromptVerId || undefined,
         name: `${selectedDataset.name} Evaluation`,
         evaluator_type: evaluatorType,
-        dimensions: selectedRubrics,
+        dimensions: dims,
       });
       setEvalResult(res);
       const updated = await api.getSuiteEvaluations().catch(() => []);
       setPastSuites(updated);
+      if (updated[0]) setSelectedPastSuiteId(updated[0].id);
+      toast({
+        title: `Suite complete: ${res.pass_rate}% passed`,
+        description: `${res.passed_cases}/${res.total_cases} cases satisfied criteria`,
+        tone: res.pass_rate >= 70 ? "success" : "info",
+      });
     } catch (err: any) {
-      setNotice({ type: "error", text: err.message || "Evaluation failed." });
+      toast({
+        title: "Evaluation failed",
+        description: err.message,
+        tone: "error",
+      });
     } finally {
       setRunningSuite(false);
     }
@@ -163,10 +181,12 @@ function EvaluationsContent() {
 
   const handleRunRegression = async () => {
     if (!activeDsVersion || !baseVerId || !candVerId) {
-      setNotice({ type: "error", text: "Select a dataset and both prompt versions to compare." });
+      toast({
+        title: "Select a dataset and two prompt versions",
+        tone: "error",
+      });
       return;
     }
-    setNotice(null);
     setRunningReg(true);
     try {
       const created = await api.triggerRegression({
@@ -178,9 +198,17 @@ function EvaluationsContent() {
       const updated = await api.getRegressions();
       setRegressions(updated);
       setSelectedReg(created);
-      setNotice({ type: "success", text: `Comparison complete: ${created.gate_decision}` });
+      toast({
+        title: `Gate decision: ${created.gate_decision}`,
+        description: created.decision_reason,
+        tone: created.gate_decision === "BLOCK" ? "error" : "success",
+      });
     } catch (err: any) {
-      setNotice({ type: "error", text: err.message || "Failed to execute comparison." });
+      toast({
+        title: "Comparison failed",
+        description: err.message,
+        tone: "error",
+      });
     } finally {
       setRunningReg(false);
     }
@@ -188,7 +216,6 @@ function EvaluationsContent() {
 
   const handleCreateDataset = async (e: React.FormEvent) => {
     e.preventDefault();
-    setNotice(null);
     try {
       const slug =
         newDsName
@@ -206,16 +233,19 @@ function EvaluationsContent() {
       const list = await api.getDatasets();
       setDatasets(list);
       await loadDatasetDetail(ds.id);
-      setNotice({ type: "success", text: `Dataset "${ds.name}" created.` });
+      toast({ title: `Dataset "${ds.name}" created`, tone: "success" });
     } catch (err: any) {
-      setNotice({ type: "error", text: err.message || "Failed to create dataset." });
+      toast({
+        title: "Failed to create dataset",
+        description: err.message,
+        tone: "error",
+      });
     }
   };
 
   const handleAddCase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDataset) return;
-    setNotice(null);
     try {
       const parsedInput = JSON.parse(caseInputJson);
       const line = JSON.stringify({
@@ -237,11 +267,18 @@ function EvaluationsContent() {
       await api.importDatasetJsonl(selectedDataset.id, line);
       setShowImportCases(false);
       await loadDatasetDetail(selectedDataset.id);
-      setNotice({ type: "success", text: "Test case added as a new dataset version." });
+      toast({ title: "Test case added as new version", tone: "success" });
     } catch (err: any) {
-      setNotice({ type: "error", text: err.message || "Invalid JSON or import error." });
+      toast({
+        title: "Invalid JSON or import failed",
+        description: err.message,
+        tone: "error",
+      });
     }
   };
+
+  const activeSavedSuite =
+    pastSuites.find((s) => s.id === selectedPastSuiteId) || pastSuites[0] || null;
 
   return (
     <>
@@ -251,24 +288,9 @@ function EvaluationsContent() {
       />
 
       <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-5">
-        {notice && (
-          <div
-            className={`p-3 rounded-lg border text-xs flex items-center justify-between ${
-              notice.type === "success"
-                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500"
-                : "bg-rose-500/10 border-rose-500/20 text-rose-400"
-            }`}
-          >
-            <span>{notice.text}</span>
-            <button onClick={() => setNotice(null)} aria-label="Dismiss">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
         {/* Sub-Navigation Tabs */}
-        <div className="flex items-center justify-between flex-wrap gap-3 border-b border-line pb-3">
-          <div className="flex items-center space-x-1 bg-surface border border-line rounded-lg p-1 text-xs">
+        <div className="flex items-center justify-between flex-wrap gap-3 border-b border-line pb-3 animate-enter">
+          <div className="flex items-center space-x-1 bg-surface border border-line rounded-xl p-1 text-xs">
             {[
               { id: "runner", label: "Evaluation Runner", icon: FlaskConical },
               { id: "regressions", label: "CI Regressions", icon: GitCompare },
@@ -280,7 +302,7 @@ function EvaluationsContent() {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id as any)}
-                  className={`px-3 py-1.5 rounded-md font-medium inline-flex items-center space-x-1.5 focus:outline-none ${
+                  className={`px-3 py-1.5 rounded-lg font-medium inline-flex items-center space-x-1.5 focus:outline-none ${
                     activeTab === t.id
                       ? "bg-primary-bg text-primary-fg shadow-sm"
                       : "text-ink-muted hover:text-ink hover:bg-subtle/60"
@@ -311,7 +333,7 @@ function EvaluationsContent() {
 
         {/* TAB 1: EVALUATION RUNNER */}
         {activeTab === "runner" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 animate-panel">
             {/* Configuration */}
             <div className="lg:col-span-5 surface-card p-5 space-y-5">
               <div>
@@ -350,10 +372,10 @@ function EvaluationsContent() {
                   <button
                     type="button"
                     onClick={() => setEvaluatorType("deterministic")}
-                    className={`p-3 rounded-lg border text-left transition-colors ${
+                    className={`p-3 rounded-xl border text-left transition-all ${
                       evaluatorType === "deterministic"
-                        ? "border-accent bg-accent/10 text-ink"
-                        : "border-line bg-canvas text-ink-secondary"
+                        ? "border-sage/50 bg-sage/10 text-ink shadow-sm"
+                        : "border-line bg-canvas text-ink-secondary hover:bg-subtle/40"
                     }`}
                   >
                     <span className="font-medium block">Assertions</span>
@@ -362,10 +384,10 @@ function EvaluationsContent() {
                   <button
                     type="button"
                     onClick={() => setEvaluatorType("llm_judge")}
-                    className={`p-3 rounded-lg border text-left transition-colors ${
+                    className={`p-3 rounded-xl border text-left transition-all ${
                       evaluatorType === "llm_judge"
-                        ? "border-accent bg-accent/10 text-ink"
-                        : "border-line bg-canvas text-ink-secondary"
+                        ? "border-cobalt/50 bg-cobalt/10 text-ink shadow-sm"
+                        : "border-line bg-canvas text-ink-secondary hover:bg-subtle/40"
                     }`}
                   >
                     <span className="font-medium block">LLM Judge</span>
@@ -374,39 +396,52 @@ function EvaluationsContent() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-ink-secondary mb-2">
-                  Criteria
-                </label>
-                <div className="space-y-1.5">
-                  {[
-                    { id: "deterministic_criteria", label: "Assertion Rules (must_mention / must_not)" },
-                    { id: "factual_accuracy", label: "Factual Accuracy" },
-                    { id: "policy_compliance", label: "Instruction Adherence" },
-                  ].map((item) => {
-                    const checked = selectedRubrics.includes(item.id);
-                    return (
-                      <label
-                        key={item.id}
-                        className="flex items-center justify-between p-2.5 rounded-lg border border-line bg-canvas text-xs cursor-pointer"
-                      >
-                        <span className="text-ink-secondary">{item.label}</span>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => handleToggleRubric(item.id)}
-                          className="rounded border-line"
-                        />
-                      </label>
-                    );
-                  })}
+              {evaluatorType === "deterministic" ? (
+                <div className="p-3.5 rounded-xl border border-line bg-canvas text-xs space-y-1.5 animate-panel">
+                  <div className="flex items-center space-x-1.5 font-medium text-ink">
+                    <ShieldCheck className="w-3.5 h-3.5 text-sage" />
+                    <span>Deterministic Rule Engine</span>
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-relaxed">
+                    Verifies every <span className="font-mono text-sage">must_mention</span> requirement and <span className="font-mono text-berry">must_not</span> guardrail defined across{" "}
+                    {activeDsVersion?.case_count ?? 0} dataset test case(s).
+                  </p>
                 </div>
-              </div>
+              ) : (
+                <div className="animate-panel">
+                  <label className="block text-xs font-medium text-ink-secondary mb-2">
+                    Rubric Dimensions
+                  </label>
+                  <div className="space-y-1.5">
+                    {[
+                      { id: "deterministic_criteria", label: "Assertion Rules (must_mention / must_not)" },
+                      { id: "factual_accuracy", label: "Factual Accuracy" },
+                      { id: "policy_compliance", label: "Instruction Adherence" },
+                    ].map((item) => {
+                      const checked = selectedRubrics.includes(item.id);
+                      return (
+                        <label
+                          key={item.id}
+                          className="flex items-center justify-between p-2.5 rounded-lg border border-line bg-canvas text-xs cursor-pointer hover:bg-subtle/40 transition-colors"
+                        >
+                          <span className="text-ink-secondary">{item.label}</span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleRubric(item.id)}
+                            className="rounded border-line"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <button
                 onClick={handleRunEvaluation}
                 disabled={runningSuite || !activeDsVersion}
-                className="btn-primary w-full py-2.5 text-xs inline-flex items-center justify-center space-x-2 disabled:opacity-50"
+                className="btn-accent w-full py-2.5 text-xs inline-flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{runningSuite ? "Running Suite..." : "Run Evaluation Suite"}</span>
@@ -416,7 +451,7 @@ function EvaluationsContent() {
             {/* Output Results */}
             <div className="lg:col-span-7 surface-card p-5 flex flex-col space-y-5">
               {evalResult ? (
-                <>
+                <div className="space-y-4 animate-panel">
                   <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-line">
                     <div>
                       <h3 className="text-sm font-semibold text-ink">
@@ -429,7 +464,7 @@ function EvaluationsContent() {
                     <div className="flex items-center space-x-5 font-mono text-xs tabular-nums">
                       <div>
                         <span className="block text-[10px] text-ink-muted uppercase">Pass Rate</span>
-                        <span className="text-base font-semibold text-emerald-500">
+                        <span className="text-base font-semibold text-sage">
                           {evalResult.pass_rate}%
                         </span>
                       </div>
@@ -442,22 +477,22 @@ function EvaluationsContent() {
                     </div>
                   </div>
 
-                  <div className="space-y-2.5 max-h-[520px] overflow-y-auto">
+                  <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-0.5">
                     {evalResult.cases.map((c: any) => (
                       <div
                         key={c.id}
-                        className="p-3.5 rounded-lg border border-line bg-canvas text-xs space-y-1.5"
+                        className="p-3.5 rounded-xl border border-line bg-canvas text-xs space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center space-x-2 min-w-0">
-                            <span className="font-mono text-ink-muted shrink-0">{c.label}</span>
+                            <span className="font-mono text-cobalt shrink-0">{c.label}</span>
                             <span className="font-medium text-ink truncate">{c.name}</span>
                           </div>
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono shrink-0 border ${
                               c.status === "PASS"
-                                ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
-                                : "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                                ? "bg-sage/10 text-sage border-sage/25"
+                                : "bg-berry/10 text-berry border-berry/25"
                             }`}
                           >
                             {c.status} ({c.score}%)
@@ -469,33 +504,64 @@ function EvaluationsContent() {
                       </div>
                     ))}
                   </div>
-                </>
-              ) : pastSuites.length > 0 && pastSuites[0].summary_metrics?.cases ? (
-                <>
-                  <div className="flex items-center justify-between pb-3 border-b border-line">
+                </div>
+              ) : activeSavedSuite && activeSavedSuite.summary_metrics?.cases ? (
+                <div className="space-y-4 animate-panel">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
                     <div>
-                      <span className="text-[11px] font-mono text-ink-muted">Latest saved run</span>
-                      <h3 className="text-sm font-semibold text-ink">{pastSuites[0].name}</h3>
+                      <span className="text-[11px] font-mono text-ink-muted">Saved Evaluation Run</span>
+                      <h3 className="text-sm font-semibold text-ink">{activeSavedSuite.name}</h3>
                     </div>
-                    <span className="font-mono text-xs text-emerald-500">
-                      {pastSuites[0].passed_cases}/{pastSuites[0].total_cases} passed
-                    </span>
+                    <div className="flex items-center space-x-2">
+                      {pastSuites.length > 1 && (
+                        <select
+                          value={activeSavedSuite.id}
+                          onChange={(e) => setSelectedPastSuiteId(e.target.value)}
+                          className="input-field px-2 py-1 text-[11px] font-mono"
+                          aria-label="Select past run"
+                        >
+                          {pastSuites.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.passed_cases}/{s.total_cases} ·{" "}
+                              {new Date(s.created_at).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <span className="font-mono text-xs text-sage">
+                        {activeSavedSuite.passed_cases}/{activeSavedSuite.total_cases} passed
+                      </span>
+                    </div>
                   </div>
-                  <div className="space-y-2 max-h-[460px] overflow-y-auto">
-                    {pastSuites[0].summary_metrics.cases.map((c: any) => (
-                      <div key={c.id} className="p-3 rounded-lg border border-line bg-canvas text-xs space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium text-ink">{c.label} · {c.name}</span>
-                          <span className="font-mono text-[11px] text-ink-secondary">{c.status} ({c.score}%)</span>
+                  <div className="space-y-2 max-h-[460px] overflow-y-auto pr-0.5">
+                    {activeSavedSuite.summary_metrics.cases.map((c: any) => (
+                      <div key={c.id} className="p-3 rounded-xl border border-line bg-canvas text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-ink truncate">
+                            <span className="font-mono text-cobalt mr-1.5">{c.label}</span>
+                            {c.name}
+                          </span>
+                          <span
+                            className={`font-mono text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${
+                              c.status === "PASS"
+                                ? "bg-sage/10 text-sage border-sage/25"
+                                : "bg-berry/10 text-berry border-berry/25"
+                            }`}
+                          >
+                            {c.status} ({c.score}%)
+                          </span>
                         </div>
                         <p className="text-[11px] text-ink-muted">{c.reasoning}</p>
                       </div>
                     ))}
                   </div>
-                </>
+                </div>
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-8 text-xs text-ink-muted space-y-2">
-                  <FlaskConical className="w-8 h-8 text-ink-muted/60" />
+                  <FlaskConical className="w-8 h-8 text-cobalt/70" />
                   <p className="font-medium text-ink-secondary">No evaluation run executed yet</p>
                   <p className="max-w-xs">
                     Select your dataset and scoring options on the left, then click Run Evaluation Suite.
@@ -508,7 +574,7 @@ function EvaluationsContent() {
 
         {/* TAB 2: CI REGRESSIONS */}
         {activeTab === "regressions" && (
-          <div className="space-y-5">
+          <div className="space-y-5 animate-panel">
             <div className="surface-card p-4 flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="font-medium text-ink">Compare Versions:</span>
@@ -567,17 +633,20 @@ function EvaluationsContent() {
                       <button
                         key={r.id}
                         onClick={() => setSelectedReg(r)}
-                        className={`w-full text-left p-3.5 text-xs transition-colors block ${
+                        className={`relative w-full text-left p-3.5 text-xs transition-colors block ${
                           selectedReg.id === r.id ? "bg-subtle" : "hover:bg-subtle/40"
                         }`}
                       >
+                        {selectedReg.id === r.id && (
+                          <span className="absolute left-0 top-2 bottom-2 w-[2.5px] bg-accent rounded-r-full" />
+                        )}
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-ink">{r.trigger}</span>
                           <span
                             className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
                               r.gate_decision === "BLOCK"
-                                ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
-                                : "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                                ? "bg-berry/10 text-berry border-berry/25"
+                                : "bg-sage/10 text-sage border-sage/25"
                             }`}
                           >
                             {r.gate_decision}
@@ -597,9 +666,9 @@ function EvaluationsContent() {
                     <div>
                       <div className="flex items-center space-x-2">
                         {selectedReg.gate_decision === "BLOCK" ? (
-                          <XCircle className="w-4 h-4 text-rose-400" />
+                          <XCircle className="w-4 h-4 text-berry" />
                         ) : (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          <CheckCircle2 className="w-4 h-4 text-sage" />
                         )}
                         <h3 className="text-sm font-semibold text-ink">
                           Gate Outcome: {selectedReg.gate_decision}
@@ -611,33 +680,49 @@ function EvaluationsContent() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 bg-canvas border border-line rounded-lg p-3.5 text-xs font-mono">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-canvas border border-line rounded-xl p-4 text-xs font-mono">
                     <div>
                       <span className="block text-[10px] text-ink-muted uppercase">Wilcoxon p-value</span>
                       <span className="text-sm font-semibold text-ink tabular-nums">
-                        {selectedReg.wilcoxon_p_value !== null && selectedReg.wilcoxon_p_value !== undefined
+                        {selectedReg.wilcoxon_p_value !== null &&
+                        selectedReg.wilcoxon_p_value !== undefined
                           ? Number(selectedReg.wilcoxon_p_value).toFixed(4)
                           : "—"}
+                      </span>
+                      <span className="block text-[10px] font-sans text-ink-muted mt-0.5">
+                        {selectedReg.wilcoxon_p_value !== null &&
+                        Number(selectedReg.wilcoxon_p_value) < 0.05
+                          ? "Statistically significant delta"
+                          : "Within noise band"}
                       </span>
                     </div>
                     <div>
                       <span className="block text-[10px] text-ink-muted uppercase">Effect Size (Cliff&apos;s δ)</span>
-                      <span className="text-sm font-semibold text-ink tabular-nums">
-                        {selectedReg.effect_size !== null && selectedReg.effect_size !== undefined
+                      <span className="text-sm font-semibold text-cobalt tabular-nums">
+                        {selectedReg.effect_size !== null &&
+                        selectedReg.effect_size !== undefined
                           ? Number(selectedReg.effect_size).toFixed(2)
                           : "—"}
+                      </span>
+                      <span className="block text-[10px] font-sans text-ink-muted mt-0.5">
+                        Magnitude across paired cases
                       </span>
                     </div>
                     <div>
                       <span className="block text-[10px] text-ink-muted uppercase">Sample Size</span>
                       <span className="text-sm font-semibold text-ink tabular-nums">
-                        {selectedReg.summary_stats?.sample_size ?? selectedReg.case_results?.length ?? "—"}
+                        {selectedReg.summary_stats?.sample_size ??
+                          selectedReg.case_results?.length ??
+                          "—"}
+                      </span>
+                      <span className="block text-[10px] font-sans text-ink-muted mt-0.5">
+                        Evaluated dataset cases
                       </span>
                     </div>
                   </div>
 
                   {selectedReg.case_results && selectedReg.case_results.length > 0 ? (
-                    <div className="border border-line rounded-lg overflow-hidden">
+                    <div className="border border-line rounded-xl overflow-hidden">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-subtle/60 text-ink-muted border-b border-line">
                           <tr>
@@ -651,22 +736,32 @@ function EvaluationsContent() {
                         <tbody className="divide-y divide-line font-mono">
                           {selectedReg.case_results.map((cr: any) => (
                             <tr key={cr.id}>
-                              <td className="py-2 px-3 text-ink-secondary">
+                              <td className="py-2.5 px-3 text-ink-secondary">
                                 {cr.dataset_case_id.slice(0, 8)}
                               </td>
-                              <td className="py-2 px-3">{Number(cr.baseline_score).toFixed(2)}</td>
-                              <td className="py-2 px-3">{Number(cr.candidate_score).toFixed(2)}</td>
-                              <td className="py-2 px-3">
-                                {cr.delta >= 0 ? `+${Number(cr.delta).toFixed(2)}` : Number(cr.delta).toFixed(2)}
+                              <td className="py-2.5 px-3">{Number(cr.baseline_score).toFixed(2)}</td>
+                              <td className="py-2.5 px-3">{Number(cr.candidate_score).toFixed(2)}</td>
+                              <td
+                                className={`py-2.5 px-3 ${
+                                  cr.delta > 0
+                                    ? "text-sage"
+                                    : cr.delta < 0
+                                    ? "text-berry"
+                                    : "text-ink-muted"
+                                }`}
+                              >
+                                {cr.delta >= 0
+                                  ? `+${Number(cr.delta).toFixed(2)}`
+                                  : Number(cr.delta).toFixed(2)}
                               </td>
-                              <td className="py-2 px-3 text-right capitalize">{cr.case_verdict}</td>
+                              <td className="py-2.5 px-3 text-right capitalize">{cr.case_verdict}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   ) : (
-                    <div className="p-4 rounded-lg border border-line bg-canvas text-xs text-ink-muted">
+                    <div className="p-4 rounded-xl border border-line bg-canvas text-xs text-ink-muted">
                       Trigger &quot;Run Regression Check&quot; above to inspect individual case deltas.
                     </div>
                   )}
@@ -682,7 +777,7 @@ function EvaluationsContent() {
 
         {/* TAB 3: TEST DATASETS */}
         {activeTab === "datasets" && (
-          <div className="space-y-5">
+          <div className="space-y-5 animate-panel">
             <div className="surface-card p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-ink">
@@ -717,57 +812,74 @@ function EvaluationsContent() {
             {selectedDataset && activeDsVersion?.cases?.length > 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-6 surface-card p-4 space-y-2.5 max-h-[540px] overflow-y-auto">
-                  {activeDsVersion.cases.map((c: any) => (
-                    <button
-                      key={c.id}
-                      onClick={() => setSelectedCase(c)}
-                      className={`w-full text-left p-3.5 rounded-lg border text-xs transition-colors block ${
-                        selectedCase?.id === c.id
-                          ? "border-line-strong bg-subtle"
-                          : "border-line bg-canvas hover:bg-subtle/40"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium text-ink capitalize">
-                          {c.category.replace("_", " ")}
-                        </span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle border border-line text-ink-secondary uppercase">
-                          {c.severity}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-ink-secondary mt-1.5">
-                        {c.notes || "Test scenario"}
-                      </p>
-                    </button>
-                  ))}
+                  {activeDsVersion.cases.map((c: any, idx: number) => {
+                    const isSelected = selectedCase?.id === c.id;
+                    const sevClass =
+                      c.severity === "blocking"
+                        ? "bg-berry/10 text-berry border-berry/25"
+                        : c.severity === "major"
+                        ? "bg-ochre/10 text-ochre border-ochre/25"
+                        : "bg-cobalt/10 text-cobalt border-cobalt/25";
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => setSelectedCase(c)}
+                        className={`relative w-full text-left p-3.5 rounded-xl border text-xs transition-colors block ${
+                          isSelected
+                            ? "border-line-strong bg-subtle"
+                            : "border-line bg-canvas hover:bg-subtle/40"
+                        }`}
+                      >
+                        {isSelected && (
+                          <span className="absolute left-0 top-2.5 bottom-2.5 w-[2.5px] bg-accent rounded-r-full" />
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-ink capitalize">
+                            <span className="font-mono text-ink-muted mr-1.5">
+                              #{idx + 1}
+                            </span>
+                            {c.category.replace(/_/g, " ")}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded border uppercase ${sevClass}`}
+                          >
+                            {c.severity}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-ink-secondary mt-1.5 leading-relaxed">
+                          {c.notes || "Test scenario"}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="lg:col-span-6 surface-card p-5 space-y-4">
                   {selectedCase ? (
-                    <>
+                    <div key={selectedCase.id} className="space-y-4 animate-panel">
                       <div>
-                        <span className="text-[11px] text-ink-muted block mb-1.5">
+                        <span className="text-[11px] font-mono uppercase text-ink-muted block mb-1.5">
                           Input Payload
                         </span>
-                        <pre className="bg-code border border-line rounded-lg p-3 text-xs text-ink font-mono overflow-x-auto">
+                        <pre className="bg-code border border-line rounded-xl p-3.5 text-xs text-ink font-mono overflow-x-auto leading-relaxed">
                           {JSON.stringify(selectedCase.input_payload, null, 2)}
                         </pre>
                       </div>
-                      <div className="bg-canvas border border-line rounded-lg p-3.5 text-xs space-y-2">
+                      <div className="bg-canvas border border-line rounded-xl p-4 text-xs space-y-2.5">
                         <div>
                           <span className="text-ink-muted">Must mention: </span>
-                          <span className="font-mono text-emerald-500">
+                          <span className="font-mono text-sage">
                             {selectedCase.expected_criteria?.must_mention?.join(", ") || "None"}
                           </span>
                         </div>
                         <div>
                           <span className="text-ink-muted">Must not mention: </span>
-                          <span className="font-mono text-rose-400">
+                          <span className="font-mono text-berry">
                             {selectedCase.expected_criteria?.must_not?.join(", ") || "None"}
                           </span>
                         </div>
                       </div>
-                    </>
+                    </div>
                   ) : (
                     <div className="text-xs text-ink-muted p-8 text-center">
                       Select a case to inspect assertions.
@@ -785,8 +897,8 @@ function EvaluationsContent() {
 
         {/* Modal: Create Dataset */}
         {showNewDataset && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-            <div className="surface-card p-6 max-w-md w-full space-y-4 shadow-xl">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-panel">
+            <div className="animate-modal surface-card p-6 max-w-md w-full space-y-4 shadow-2xl border-line-strong">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-ink">Create Dataset</h3>
                 <button onClick={() => setShowNewDataset(false)} className="text-ink-muted hover:text-ink">
@@ -830,8 +942,8 @@ function EvaluationsContent() {
 
         {/* Modal: Add Test Case */}
         {showImportCases && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-            <div className="surface-card p-6 max-w-lg w-full space-y-4 shadow-xl">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-panel">
+            <div className="animate-modal surface-card p-6 max-w-lg w-full space-y-4 shadow-2xl border-line-strong">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-ink">Add Test Case</h3>
                 <button onClick={() => setShowImportCases(false)} className="text-ink-muted hover:text-ink">

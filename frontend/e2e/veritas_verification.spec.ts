@@ -37,14 +37,18 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
 
     await tracesTab.click();
     await expect(page.locator("text=[REDACTED_SSN]").first()).toBeVisible();
+    await page.getByRole("button", { name: /rag-retrieval/ }).click();
+    await expect(page.locator("text=pgvector_rerank")).toBeVisible();
+    await page.getByRole("button", { name: /support-copilot/ }).click();
 
     await promptsTab.click();
-    await expect(page.locator("text=Unified Diff")).toBeVisible();
+    await expect(page.getByText("Unified Diff", { exact: true })).toBeVisible();
 
     await evalsTab.click();
     await expect(page.locator("text=Regression Check")).toBeVisible();
 
     await tracesTab.click();
+    await page.waitForTimeout(450);
     await page.screenshot({
       path: path.join(screenshotsDir, "01_marketing_landing.png"),
       fullPage: true,
@@ -89,6 +93,7 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await expect(page.locator("text=First trace received")).toBeVisible({
       timeout: 10000,
     });
+    await page.waitForTimeout(350);
 
     await page.screenshot({
       path: path.join(screenshotsDir, "02_onboarding_verified.png"),
@@ -109,15 +114,23 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await expect(page.locator("text=Audit Ledger Verified")).toHaveCount(0);
     await expect(page.locator("text=JUDGE κ")).toHaveCount(0);
     await expect(page.locator("text=SR 11-7 Controls")).toHaveCount(0);
+    await expect(page.locator("text=SDK Quickstart")).toHaveCount(0);
 
+    // Let spline path draw animation complete cleanly before screenshot
+    await page.waitForTimeout(950);
     await page.screenshot({
       path: path.join(screenshotsDir, "03_dashboard_dark.png"),
       fullPage: true,
     });
 
+    // Interactive chart metric switch
+    await page.getByRole("button", { name: "Volume", exact: true }).click();
+    await page.getByRole("button", { name: "Latency", exact: true }).click();
+    await page.waitForTimeout(950);
+
     // Test Light Mode toggle
     await page.click('button[aria-label="Toggle color theme"]');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(300);
     await page.screenshot({
       path: path.join(screenshotsDir, "03b_dashboard_light.png"),
       fullPage: true,
@@ -126,7 +139,7 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await page.click('button[aria-label="Toggle color theme"]');
   });
 
-  test("4. Traces Explorer (/traces): verifies search, filters, span waterfall, and payload details", async ({
+  test("4. Traces Explorer (/traces): verifies search, filters, span waterfall, Save to Dataset, and payload details", async ({
     page,
   }) => {
     await page.goto("/traces");
@@ -134,22 +147,25 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await expect(page.locator("h1")).toContainText("Traces");
     await expect(page.locator("text=Execution Spans")).toBeVisible({ timeout: 8000 });
     await expect(page.locator("text=Input Payload")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save to Dataset" })).toBeVisible();
 
+    await page.waitForTimeout(350);
     await page.screenshot({
       path: path.join(screenshotsDir, "04_traces.png"),
       fullPage: true,
     });
   });
 
-  test("5. Prompts Registry (/prompts): verifies template view, version history, and interactive diff", async ({
+  test("5. Prompts Registry (/prompts): verifies template inspection, variable chips, version history, and interactive diff", async ({
     page,
   }) => {
     await page.goto("/prompts");
     await page.waitForLoadState("networkidle");
     await expect(page.locator("h1")).toContainText("Prompts");
     await expect(page.getByText("Version History", { exact: true })).toBeVisible({ timeout: 8000 });
-    await expect(page.getByText("Active Template")).toBeVisible();
+    await expect(page.getByText(/Production Template|Draft Template/)).toBeVisible();
 
+    await page.waitForTimeout(350);
     await page.screenshot({
       path: path.join(screenshotsDir, "05_prompts.png"),
       fullPage: true,
@@ -177,6 +193,7 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     // Switch to CI Regressions tab
     await page.click('button:has-text("CI Regressions")');
     await expect(page.locator("text=Gate Outcome")).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(300);
     await page.screenshot({
       path: path.join(screenshotsDir, "07_evaluations_regressions.png"),
       fullPage: true,
@@ -185,6 +202,7 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     // Switch to Test Datasets tab
     await page.click('button:has-text("Test Datasets")');
     await expect(page.locator("text=Input Payload")).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(300);
     await page.screenshot({
       path: path.join(screenshotsDir, "08_evaluations_datasets.png"),
       fullPage: true,
@@ -198,7 +216,11 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await page.waitForLoadState("networkidle");
     await expect(page.locator("h1")).toContainText("Projects & API Keys");
     await expect(page.getByRole("heading", { name: "SDK Integration" })).toBeVisible();
+    await page.getByRole("button", { name: "typescript", exact: true }).click();
+    await expect(page.locator("text=@veritas-ai/sdk")).toBeVisible();
+    await page.getByRole("button", { name: "python", exact: true }).click();
 
+    await page.waitForTimeout(350);
     await page.screenshot({
       path: path.join(screenshotsDir, "09_projects_keys.png"),
       fullPage: true,
@@ -218,6 +240,7 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     });
     expect(hasHorizontalOverflow).toBe(false);
 
+    await page.waitForTimeout(950);
     await page.screenshot({
       path: path.join(screenshotsDir, "10_mobile_dashboard.png"),
       fullPage: true,

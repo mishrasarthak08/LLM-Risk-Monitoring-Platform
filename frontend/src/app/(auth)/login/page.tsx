@@ -51,16 +51,16 @@ export default function LoginPage() {
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <h2 className="text-lg font-semibold text-ink tracking-tight">
-          Sign in to Veritas
+        <h2 className="text-2xl font-serif tracking-tight text-ink">
+          Welcome back to <span className="italic text-accent">Veritas</span>
         </h2>
         <p className="mt-1 text-xs text-ink-secondary">
-          Enter your credentials to open your workspace
+          Sign in to open your workspace
         </p>
       </div>
 
       {error && (
-        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center space-x-2 text-xs text-rose-400">
+        <div className="p-3 rounded-lg bg-berry/10 border border-berry/25 flex items-center space-x-2 text-xs text-berry animate-enter">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>

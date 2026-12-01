@@ -12,6 +12,7 @@ const config: Config = {
       fontFamily: {
         sans: ["var(--font-geist-sans)", "system-ui", "sans-serif"],
         mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+        serif: ["var(--font-serif)", "Georgia", "serif"],
       },
       colors: {
         canvas: "var(--bg-canvas)",
@@ -24,6 +25,10 @@ const config: Config = {
         "ink-secondary": "var(--text-secondary)",
         "ink-muted": "var(--text-muted)",
         accent: "rgb(var(--accent-rgb) / <alpha-value>)",
+        cobalt: "rgb(var(--cobalt-rgb) / <alpha-value>)",
+        sage: "rgb(var(--sage-rgb) / <alpha-value>)",
+        ochre: "rgb(var(--ochre-rgb) / <alpha-value>)",
+        berry: "rgb(var(--berry-rgb) / <alpha-value>)",
         "primary-bg": "var(--btn-primary-bg)",
         "primary-fg": "var(--btn-primary-fg)",
       },

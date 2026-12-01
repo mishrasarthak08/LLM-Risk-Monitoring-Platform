@@ -62,7 +62,9 @@ export function CommandPalette() {
         setOpen(false);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((prev) => (filtered.length > 0 ? (prev + 1) % filtered.length : 0));
+        setSelectedIndex((prev) =>
+          filtered.length > 0 ? (prev + 1) % filtered.length : 0
+        );
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setSelectedIndex((prev) =>
@@ -83,15 +85,15 @@ export function CommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-black/55 backdrop-blur-sm animate-panel"
       onClick={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-lg surface-card shadow-2xl overflow-hidden"
+        className="animate-modal w-full max-w-lg surface-card shadow-2xl overflow-hidden border-line-strong"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-line flex items-center space-x-3">
-          <Search className="w-4 h-4 text-ink-muted" />
+          <Search className="w-4 h-4 text-accent" />
           <input
             type="text"
             placeholder="Jump to page or action..."
@@ -130,17 +132,36 @@ export function CommandPalette() {
                   }`}
                 >
                   <div className="flex items-center space-x-2.5">
-                    <Icon className="w-4 h-4 text-ink-muted" />
+                    <Icon
+                      className={`w-4 h-4 ${
+                        isSelected
+                          ? item.category === "Pages"
+                            ? "text-accent"
+                            : "text-cobalt"
+                          : "text-ink-muted"
+                      }`}
+                    />
                     <span>{item.title}</span>
                   </div>
                   <div className="flex items-center space-x-2">
-                    <span className="text-[10px] text-ink-muted">{item.category}</span>
-                    <ArrowRight className="w-3 h-3 text-ink-muted" />
+                    <span className="text-[10px] font-mono text-ink-muted">
+                      {item.category}
+                    </span>
+                    <ArrowRight
+                      className={`w-3 h-3 transition-transform ${
+                        isSelected ? "translate-x-0.5 text-ink" : "text-ink-muted"
+                      }`}
+                    />
                   </div>
                 </button>
               );
             })
           )}
+        </div>
+
+        <div className="px-3.5 py-2 border-t border-line bg-subtle/40 flex items-center justify-between text-[10px] font-mono text-ink-muted">
+          <span>↑↓ Navigate</span>
+          <span>↵ Open view</span>
         </div>
       </div>
     </div>

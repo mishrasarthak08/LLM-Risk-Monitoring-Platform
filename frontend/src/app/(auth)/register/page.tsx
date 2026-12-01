@@ -54,8 +54,8 @@ export default function RegisterPage() {
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <h2 className="text-lg font-semibold text-ink tracking-tight">
-          Create your workspace
+        <h2 className="text-2xl font-serif tracking-tight text-ink">
+          Create your <span className="italic text-accent">workspace</span>
         </h2>
         <p className="mt-1 text-xs text-ink-secondary">
           Set up your organization and start tracing in minutes
@@ -63,7 +63,7 @@ export default function RegisterPage() {
       </div>
 
       {error && (
-        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center space-x-2 text-xs text-rose-400">
+        <div className="p-3 rounded-lg bg-berry/10 border border-berry/25 flex items-center space-x-2 text-xs text-berry animate-enter">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>

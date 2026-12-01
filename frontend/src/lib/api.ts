@@ -158,12 +158,17 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  // Production Alerts
+  // Production Alerts & Drift Detection
   getAlerts: (status?: string) => {
     const query = new URLSearchParams();
     if (status) query.append("status", status);
     return fetchApi<any[]>(`/drift/events?${query.toString()}`);
   },
+  evaluateDrift: (featureName: string, rollingHours = 24) =>
+    fetchApi<any[]>(
+      `/drift/evaluate?feature_name=${encodeURIComponent(featureName)}&rolling_hours=${rollingHours}`,
+      { method: "POST" }
+    ),
   updateAlertStatus: (id: string, new_status: string, notes: string) =>
     fetchApi<any>(`/drift/events/${id}/triage`, {
       method: "PATCH",

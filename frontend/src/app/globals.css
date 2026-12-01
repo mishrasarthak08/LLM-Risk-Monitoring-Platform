@@ -3,39 +3,57 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #f8f9fa;
+  /* Warm Gallery Paper (Light Mode) */
+  --bg-canvas: #f7f5f0;
   --bg-surface: #ffffff;
-  --bg-subtle: #f1f3f5;
-  --bg-code: #f4f4f6;
-  --border-subtle: #e4e4e7;
-  --border-strong: #d4d4d8;
-  --text-primary: #111113;
-  --text-secondary: #52525b;
-  --text-muted: #71717a;
-  --btn-primary-bg: #141416;
-  --btn-primary-fg: #fafafa;
-  --btn-primary-hover: #27272a;
-  --accent: #0f766e;
-  --accent-rgb: 15 118 110;
-  --accent-muted: rgba(15, 118, 110, 0.1);
+  --bg-subtle: #efece4;
+  --bg-code: #f3f0e8;
+  --border-subtle: #e3ded4;
+  --border-strong: #cbc4b6;
+  --text-primary: #161513;
+  --text-secondary: #545049;
+  --text-muted: #827c73;
+  --btn-primary-bg: #161513;
+  --btn-primary-fg: #faf8f5;
+  --btn-primary-hover: #2c2a26;
+
+  /* Grounded Pigment Accents (No Neon) */
+  --accent-rgb: 217 72 43;   /* Vermilion Coral */
+  --cobalt-rgb: 37 99 235;   /* Cobalt Ink */
+  --sage-rgb: 21 128 61;     /* Botanical Sage */
+  --ochre-rgb: 217 119 6;    /* Saffron Ochre */
+  --berry-rgb: 225 29 72;    /* Crimson Berry */
+
+  --card-shadow: 0 1px 2px rgba(22, 21, 19, 0.045), 0 0 0 1px rgba(22, 21, 19, 0.015);
+  --card-shadow-hover: 0 8px 24px -8px rgba(22, 21, 19, 0.1), 0 1px 2px rgba(22, 21, 19, 0.05);
+  --dot-opacity: 0.06;
 }
 
 .dark {
-  --bg-canvas: #0a0b0d;
-  --bg-surface: #111216;
-  --bg-subtle: #17191e;
-  --bg-code: #0d0e12;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --text-primary: #ededef;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --btn-primary-bg: #ededef;
-  --btn-primary-fg: #0a0b0d;
+  /* Volcanic Charcoal & Alabaster (Dark Mode) */
+  --bg-canvas: #0b0b0d;
+  --bg-surface: #131316;
+  --bg-subtle: #1c1c21;
+  --bg-code: #08080a;
+  --border-subtle: rgba(255, 250, 240, 0.085);
+  --border-strong: rgba(255, 250, 240, 0.17);
+  --text-primary: #f5f3ee;
+  --text-secondary: #a8a298;
+  --text-muted: #757068;
+  --btn-primary-bg: #f5f3ee;
+  --btn-primary-fg: #0b0b0d;
   --btn-primary-hover: #ffffff;
-  --accent: #2dd4bf;
-  --accent-rgb: 45 212 191;
-  --accent-muted: rgba(45, 212, 191, 0.1);
+
+  /* Grounded Pigment Accents (Warm Studio Contrast) */
+  --accent-rgb: 235 94 64;   /* Warm Vermilion */
+  --cobalt-rgb: 96 165 250;  /* Sky Cobalt */
+  --sage-rgb: 52 211 153;    /* Meadow Mint */
+  --ochre-rgb: 251 191 36;   /* Sunlit Amber */
+  --berry-rgb: 251 113 133;  /* Coral Rose */
+
+  --card-shadow: inset 0 1px 0 0 rgba(255, 250, 240, 0.03), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --card-shadow-hover: inset 0 1px 0 0 rgba(255, 250, 240, 0.05), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  --dot-opacity: 0.04;
 }
 
 html {
@@ -59,33 +77,72 @@ body {
   .surface-card {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    border-radius: 0.75rem;
-    transition: border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    border-radius: 0.875rem;
+    box-shadow: var(--card-shadow);
+    transition:
+      border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .surface-interactive:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--card-shadow-hover);
+    transform: translateY(-1px);
   }
 
   .btn-primary {
     background-color: var(--btn-primary-bg);
     color: var(--btn-primary-fg);
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     font-weight: 500;
-    transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+    transition:
+      background-color 180ms ease,
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 150ms ease,
+      box-shadow 180ms ease;
   }
 
   .btn-primary:hover:not(:disabled) {
     background-color: var(--btn-primary-hover);
+    transform: translateY(-0.5px);
   }
 
   .btn-primary:active:not(:disabled) {
-    transform: translateY(0.5px);
+    transform: scale(0.985);
+  }
+
+  .btn-accent {
+    background-color: rgb(var(--accent-rgb));
+    color: #fffaf5;
+    border-radius: 0.625rem;
+    font-weight: 500;
+    transition:
+      filter 180ms ease,
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 150ms ease;
+  }
+
+  .btn-accent:hover:not(:disabled) {
+    filter: brightness(1.07);
+    transform: translateY(-0.5px);
+  }
+
+  .btn-accent:active:not(:disabled) {
+    transform: scale(0.985);
   }
 
   .btn-secondary {
     background-color: var(--bg-surface);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: 0.5rem;
+    border-radius: 0.625rem;
     font-weight: 500;
-    transition: border-color 150ms ease, background-color 150ms ease;
+    transition:
+      border-color 180ms ease,
+      background-color 180ms ease,
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .btn-secondary:hover:not(:disabled) {
@@ -93,22 +150,140 @@ body {
     border-color: var(--border-strong);
   }
 
+  .btn-secondary:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
   .input-field {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: 0.5rem;
-    transition: border-color 150ms ease, box-shadow 150ms ease;
+    border-radius: 0.625rem;
+    transition:
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      background-color 160ms ease;
   }
 
   .input-field:focus {
     outline: none;
-    border-color: var(--border-strong);
-    box-shadow: 0 0 0 2px var(--accent-muted);
+    border-color: rgb(var(--accent-rgb) / 0.65);
+    box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
   }
 }
 
-/* Crisp custom scrollbars */
+/* Choreographed Spring & Stagger Animations */
+@keyframes enterUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scaleFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0.8;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawLine {
+  from {
+    stroke-dashoffset: 1600;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes softReveal {
+  from {
+    opacity: 0.78;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-enter-1 {
+  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
+}
+
+.animate-enter-2 {
+  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
+}
+
+.animate-enter-3 {
+  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 135ms both;
+}
+
+.animate-enter-4 {
+  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.animate-modal {
+  animation: scaleFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast {
+  animation: toastIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-panel {
+  animation: softReveal 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-draw-path {
+  stroke-dasharray: 1600;
+  animation: drawLine 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dot-grid {
+  background-image: radial-gradient(var(--text-primary) 1px, transparent 1px);
+  background-size: 22px 22px;
+  opacity: var(--dot-opacity);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-enter,
+  .animate-enter-1,
+  .animate-enter-2,
+  .animate-enter-3,
+  .animate-enter-4,
+  .animate-modal,
+  .animate-toast,
+  .animate-panel,
+  .animate-draw-path {
+    animation: none !important;
+  }
+}
+
+/* Refined custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
