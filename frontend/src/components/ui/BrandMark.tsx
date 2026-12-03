@@ -3,27 +3,28 @@ import React from "react";
 export function BrandMark({ className = "w-6 h-6" }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 28 28"
+      viewBox="0 0 24 24"
       fill="none"
       className={className}
       aria-hidden="true"
     >
       <rect
-        x="2"
-        y="2"
-        width="24"
-        height="24"
-        rx="7"
-        className="fill-primary-bg"
+        x="1.5"
+        y="1.5"
+        width="21"
+        height="21"
+        rx="2"
+        className="stroke-line-strong fill-surface"
+        strokeWidth="1.25"
       />
       <path
-        d="M8.5 9.5L13.5 19L19.5 9.5"
-        className="stroke-primary-fg"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        d="M6.5 7.5L12 17L17.5 7.5"
+        className="stroke-ink"
+        strokeWidth="2"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
       />
-      <circle cx="19.5" cy="9.5" r="2.1" className="fill-accent" />
+      <rect x="10.75" y="5.5" width="2.5" height="2.5" className="fill-accent" />
     </svg>
   );
 }

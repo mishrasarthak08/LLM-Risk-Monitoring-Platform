@@ -3,66 +3,76 @@
 @tailwind utilities;
 
 :root {
-  /* Warm Gallery Paper (Light Mode) */
-  --bg-canvas: #f7f5f0;
-  --bg-surface: #ffffff;
-  --bg-subtle: #efece4;
-  --bg-code: #f3f0e8;
-  --border-subtle: #e3ded4;
-  --border-strong: #cbc4b6;
-  --text-primary: #161513;
-  --text-secondary: #545049;
-  --text-muted: #827c73;
-  --btn-primary-bg: #161513;
-  --btn-primary-fg: #faf8f5;
-  --btn-primary-hover: #2c2a26;
+  /* Light Default: Limestone Studio */
+  --bg-canvas: #f4f2ec;
+  --bg-surface: #fbfaf7;
+  --bg-subtle: #eae6dc;
+  --bg-code: #efece3;
+  --border-subtle: #dcd7cb;
+  --border-control: #867f72;
+  --border-strong: #b2ab9c;
+  --text-primary: #121820;
+  --text-secondary: #3f4854;
+  --text-muted: #555d68;
+  --btn-primary-bg: #152536;
+  --btn-primary-fg: #fbfaf7;
+  --btn-primary-hover: #1f354d;
 
-  /* Grounded Pigment Accents (No Neon) */
-  --accent-rgb: 217 72 43;   /* Vermilion Coral */
-  --cobalt-rgb: 37 99 235;   /* Cobalt Ink */
-  --sage-rgb: 21 128 61;     /* Botanical Sage */
-  --ochre-rgb: 217 119 6;    /* Saffron Ochre */
-  --berry-rgb: 225 29 72;    /* Crimson Berry */
+  /* Mineral Semantic Palette (>= 5.98:1 contrast on light surfaces) */
+  --accent-rgb: 25 74 115;     /* Prussian Steel */
+  --btn-accent-fg: #fbfaf7;
+  --mineral-rgb: 25 90 102;    /* Verdigris Teal */
+  --viridian-rgb: 22 94 68;    /* Botanical Viridian */
+  --ochre-rgb: 126 72 8;       /* Burnished Ochre */
+  --carmine-rgb: 159 29 50;    /* Venetian Carmine */
 
-  --card-shadow: 0 1px 2px rgba(22, 21, 19, 0.045), 0 0 0 1px rgba(22, 21, 19, 0.015);
-  --card-shadow-hover: 0 8px 24px -8px rgba(22, 21, 19, 0.1), 0 1px 2px rgba(22, 21, 19, 0.05);
-  --dot-opacity: 0.06;
+  /* Stage-2 migration aliases */
+  --cobalt-rgb: var(--mineral-rgb);
+  --sage-rgb: var(--viridian-rgb);
+  --berry-rgb: var(--carmine-rgb);
+
+  --overlay-shadow: 0 12px 32px -8px rgba(18, 24, 32, 0.16), 0 2px 6px rgba(18, 24, 32, 0.08);
 }
 
 .dark {
-  /* Volcanic Charcoal & Alabaster (Dark Mode) */
-  --bg-canvas: #0b0b0d;
-  --bg-surface: #131316;
-  --bg-subtle: #1c1c21;
-  --bg-code: #08080a;
-  --border-subtle: rgba(255, 250, 240, 0.085);
-  --border-strong: rgba(255, 250, 240, 0.17);
-  --text-primary: #f5f3ee;
-  --text-secondary: #a8a298;
-  --text-muted: #757068;
-  --btn-primary-bg: #f5f3ee;
-  --btn-primary-fg: #0b0b0d;
+  /* Dark Mode: Deep Inkwell */
+  --bg-canvas: #0e1319;
+  --bg-surface: #141a22;
+  --bg-subtle: #1b232e;
+  --bg-code: #0a0e13;
+  --border-subtle: #26313e;
+  --border-control: #5e6f85;
+  --border-strong: #3d4e63;
+  --text-primary: #f1efea;
+  --text-secondary: #b4bcc6;
+  --text-muted: #8792a0;
+  --btn-primary-bg: #f1efea;
+  --btn-primary-fg: #0e1319;
   --btn-primary-hover: #ffffff;
 
-  /* Grounded Pigment Accents (Warm Studio Contrast) */
-  --accent-rgb: 235 94 64;   /* Warm Vermilion */
-  --cobalt-rgb: 96 165 250;  /* Sky Cobalt */
-  --sage-rgb: 52 211 153;    /* Meadow Mint */
-  --ochre-rgb: 251 191 36;   /* Sunlit Amber */
-  --berry-rgb: 251 113 133;  /* Coral Rose */
+  /* Calibrated Nocturnal Pigments (>= 5.35:1 contrast on dark surfaces) */
+  --accent-rgb: 110 176 230;   /* Lifted Prussian */
+  --btn-accent-fg: #0e1319;
+  --mineral-rgb: 90 194 207;   /* Lifted Verdigris */
+  --viridian-rgb: 84 199 155;  /* Lifted Viridian */
+  --ochre-rgb: 229 173 76;     /* Lifted Ochre */
+  --carmine-rgb: 240 117 135;  /* Lifted Carmine */
 
-  --card-shadow: inset 0 1px 0 0 rgba(255, 250, 240, 0.03), 0 1px 2px rgba(0, 0, 0, 0.35);
-  --card-shadow-hover: inset 0 1px 0 0 rgba(255, 250, 240, 0.05), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
-  --dot-opacity: 0.04;
+  /* Stage-2 migration aliases */
+  --cobalt-rgb: var(--mineral-rgb);
+  --sage-rgb: var(--viridian-rgb);
+  --berry-rgb: var(--carmine-rgb);
+
+  --overlay-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 html {
   scroll-behavior: smooth;
-  color-scheme: dark;
+  color-scheme: light;
 }
 
-html:not(.dark) {
-  color-scheme: light;
+html.dark {
+  color-scheme: dark;
 }
 
 body {
@@ -73,110 +83,114 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Global accessible focus ring (WCAG 2.4.7 / 1.4.11) */
+*:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
 @layer components {
+  /* Architectural surface transition shim for unmigrated Stage-2 views */
   .surface-card {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    border-radius: 0.875rem;
-    box-shadow: var(--card-shadow);
-    transition:
-      border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
-      background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
-      box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
-      transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    border-radius: 2px;
+    transition: border-color 150ms ease, background-color 150ms ease;
   }
 
-  .surface-interactive:hover {
-    border-color: var(--border-strong);
-    box-shadow: var(--card-shadow-hover);
-    transform: translateY(-1px);
+  .ledger-panel {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 2px;
+  }
+
+  .overlay-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    box-shadow: var(--overlay-shadow);
   }
 
   .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
     background-color: var(--btn-primary-bg);
     color: var(--btn-primary-fg);
-    border-radius: 0.625rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
     font-weight: 500;
-    transition:
-      background-color 180ms ease,
-      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
-      opacity 150ms ease,
-      box-shadow 180ms ease;
+    transition: background-color 150ms ease, opacity 150ms ease;
   }
 
   .btn-primary:hover:not(:disabled) {
     background-color: var(--btn-primary-hover);
-    transform: translateY(-0.5px);
-  }
-
-  .btn-primary:active:not(:disabled) {
-    transform: scale(0.985);
   }
 
   .btn-accent {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
     background-color: rgb(var(--accent-rgb));
-    color: #fffaf5;
-    border-radius: 0.625rem;
+    color: var(--btn-accent-fg);
+    border: 1px solid transparent;
+    border-radius: 4px;
     font-weight: 500;
-    transition:
-      filter 180ms ease,
-      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
-      opacity 150ms ease;
+    transition: filter 150ms ease, opacity 150ms ease;
   }
 
   .btn-accent:hover:not(:disabled) {
-    filter: brightness(1.07);
-    transform: translateY(-0.5px);
+    filter: brightness(0.94);
   }
 
-  .btn-accent:active:not(:disabled) {
-    transform: scale(0.985);
+  .dark .btn-accent:hover:not(:disabled) {
+    filter: brightness(1.06);
   }
 
   .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
     background-color: var(--bg-surface);
     color: var(--text-primary);
-    border: 1px solid var(--border-subtle);
-    border-radius: 0.625rem;
+    border: 1px solid var(--border-control);
+    border-radius: 4px;
     font-weight: 500;
-    transition:
-      border-color 180ms ease,
-      background-color 180ms ease,
-      transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 150ms ease, border-color 150ms ease;
   }
 
   .btn-secondary:hover:not(:disabled) {
     background-color: var(--bg-subtle);
-    border-color: var(--border-strong);
-  }
-
-  .btn-secondary:active:not(:disabled) {
-    transform: scale(0.985);
+    border-color: var(--text-primary);
   }
 
   .input-field {
-    background-color: var(--bg-canvas);
+    background-color: var(--bg-surface);
     color: var(--text-primary);
-    border: 1px solid var(--border-subtle);
-    border-radius: 0.625rem;
-    transition:
-      border-color 160ms ease,
-      box-shadow 160ms ease,
-      background-color 160ms ease;
+    border: 1px solid var(--border-control);
+    border-radius: 4px;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .input-field::placeholder {
+    color: var(--text-muted);
   }
 
   .input-field:focus {
     outline: none;
-    border-color: rgb(var(--accent-rgb) / 0.65);
-    box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+    border-color: rgb(var(--accent-rgb));
+    box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.18);
   }
 }
 
-/* Choreographed Spring & Stagger Animations */
-@keyframes enterUp {
+/* Subtle restrained motion only where it aids spatial continuity */
+@keyframes modalIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -184,106 +198,68 @@ body {
   }
 }
 
-@keyframes scaleFadeIn {
-  from {
-    opacity: 0;
-    transform: scale(0.97) translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-@keyframes toastIn {
-  from {
-    opacity: 0.8;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes drawLine {
   from {
-    stroke-dashoffset: 1600;
+    stroke-dashoffset: 100;
   }
   to {
     stroke-dashoffset: 0;
   }
 }
 
-@keyframes softReveal {
+@keyframes softSettle {
   from {
-    opacity: 0.78;
-    transform: translateY(3px);
+    opacity: 0.88;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
-.animate-enter {
-  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-enter-1 {
-  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
-}
-
-.animate-enter-2 {
-  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
-}
-
-.animate-enter-3 {
-  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 135ms both;
-}
-
-.animate-enter-4 {
-  animation: enterUp 420ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
-}
-
 .animate-modal {
-  animation: scaleFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-toast {
-  animation: toastIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-panel {
-  animation: softReveal 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: softSettle 140ms ease-out both;
 }
 
 .animate-draw-path {
-  stroke-dasharray: 1600;
-  animation: drawLine 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  stroke-dasharray: 100;
+  animation: drawLine 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Retained only until Stage 2 migrates Auth & Marketing to architectural rules */
 .dot-grid {
-  background-image: radial-gradient(var(--text-primary) 1px, transparent 1px);
-  background-size: 22px 22px;
-  opacity: var(--dot-opacity);
+  background-image:
+    linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
+  background-size: 48px 48px;
+  opacity: 0.35;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-enter,
-  .animate-enter-1,
-  .animate-enter-2,
-  .animate-enter-3,
-  .animate-enter-4,
+  html {
+    scroll-behavior: auto;
+  }
   .animate-modal,
   .animate-toast,
   .animate-panel,
   .animate-draw-path {
     animation: none !important;
   }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
 
-/* Refined custom scrollbars */
+/* Crisp custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -295,7 +271,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
-  border-radius: 9999px;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

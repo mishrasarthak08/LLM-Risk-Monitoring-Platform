@@ -1,16 +1,16 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Search,
-  LayoutDashboard,
   Activity,
+  ArrowRight,
   FileCode2,
   FlaskConical,
-  Settings,
   Globe,
-  ArrowRight,
+  LayoutDashboard,
+  Search,
+  Settings,
   Sparkles,
 } from "lucide-react";
 
@@ -37,6 +37,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const router = useRouter();
+  const listboxId = useId();
 
   const filtered = commands.filter(
     (cmd) =>
@@ -44,11 +45,14 @@ export function CommandPalette() {
       cmd.category.toLowerCase().includes(query.toLowerCase())
   );
 
-  const handleSelect = (href: string) => {
-    setOpen(false);
-    setQuery("");
-    router.push(href);
-  };
+  const handleSelect = useCallback(
+    (href: string) => {
+      setOpen(false);
+      setQuery("");
+      router.push(href);
+    },
+    [router]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -59,6 +63,7 @@ export function CommandPalette() {
       if (!open) return;
 
       if (e.key === "Escape") {
+        e.preventDefault();
         setOpen(false);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -79,23 +84,34 @@ export function CommandPalette() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, filtered, selectedIndex]);
+  }, [open, filtered, selectedIndex, handleSelect]);
 
   if (!open) return null;
 
+  const activeItem = filtered[selectedIndex];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-black/55 backdrop-blur-sm animate-panel"
-      onClick={() => setOpen(false)}
+      className="fixed inset-0 z-[65] flex items-start justify-center pt-20 px-4 bg-ink/40 dark:bg-black/65"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setOpen(false);
+      }}
     >
       <div
-        className="animate-modal w-full max-w-lg surface-card shadow-2xl overflow-hidden border-line-strong"
-        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        className="animate-modal overlay-surface w-full max-w-lg overflow-hidden"
       >
-        <div className="px-4 py-3 border-b border-line flex items-center space-x-3">
-          <Search className="w-4 h-4 text-accent" />
+        <div className="px-4 py-3 border-b border-line flex items-center space-x-3 focus-within:bg-subtle/30">
+          <Search className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
           <input
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-activedescendant={activeItem ? `cmd-${activeItem.id}` : undefined}
+            aria-label="Search workspace pages and actions"
             placeholder="Jump to page or action..."
             value={query}
             onChange={(e) => {
@@ -103,14 +119,19 @@ export function CommandPalette() {
               setSelectedIndex(0);
             }}
             autoFocus
-            className="w-full bg-transparent text-xs text-ink placeholder-ink-muted focus:outline-none"
+            className="w-full bg-transparent text-xs text-ink placeholder-ink-muted focus-visible:outline-none"
           />
-          <kbd className="px-1.5 py-0.5 text-[10px] font-mono text-ink-muted bg-subtle rounded border border-line">
+          <kbd className="px-1.5 py-0.5 text-[10px] font-mono text-ink-muted bg-subtle rounded-[2px] border border-line">
             ESC
           </kbd>
         </div>
 
-        <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Matching workspace views"
+          className="max-h-72 overflow-y-auto p-1.5 space-y-0.5"
+        >
           {filtered.length === 0 ? (
             <div className="py-8 text-center text-xs text-ink-muted">
               No matching results.
@@ -122,10 +143,13 @@ export function CommandPalette() {
               return (
                 <button
                   key={item.id}
+                  id={`cmd-${item.id}`}
                   type="button"
+                  role="option"
+                  aria-selected={isSelected}
                   onClick={() => handleSelect(item.href)}
                   onMouseEnter={() => setSelectedIndex(index)}
-                  className={`w-full px-3 py-2 rounded-lg flex items-center justify-between text-xs transition-colors ${
+                  className={`w-full px-3 py-2 rounded-[3px] flex items-center justify-between text-xs transition-colors ${
                     isSelected
                       ? "bg-subtle text-ink font-medium"
                       : "text-ink-secondary hover:bg-subtle/60"
@@ -137,9 +161,10 @@ export function CommandPalette() {
                         isSelected
                           ? item.category === "Pages"
                             ? "text-accent"
-                            : "text-cobalt"
+                            : "text-mineral"
                           : "text-ink-muted"
                       }`}
+                      aria-hidden="true"
                     />
                     <span>{item.title}</span>
                   </div>
@@ -148,9 +173,10 @@ export function CommandPalette() {
                       {item.category}
                     </span>
                     <ArrowRight
-                      className={`w-3 h-3 transition-transform ${
-                        isSelected ? "translate-x-0.5 text-ink" : "text-ink-muted"
+                      className={`w-3 h-3 ${
+                        isSelected ? "text-ink" : "text-ink-muted"
                       }`}
+                      aria-hidden="true"
                     />
                   </div>
                 </button>
@@ -159,9 +185,12 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="px-3.5 py-2 border-t border-line bg-subtle/40 flex items-center justify-between text-[10px] font-mono text-ink-muted">
-          <span>↑↓ Navigate</span>
-          <span>↵ Open view</span>
+        <div
+          aria-live="polite"
+          className="px-3.5 py-2 border-t border-line bg-subtle/40 flex items-center justify-between text-[10px] font-mono text-ink-muted"
+        >
+          <span>{filtered.length} available</span>
+          <span>↑↓ Navigate · ↵ Open</span>
         </div>
       </div>
     </div>

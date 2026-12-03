@@ -1,165 +1,221 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Lock, Mail, User, Building, ArrowRight, AlertCircle, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
+interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: {
+    id: string;
+    email: string;
+    full_name: string;
+    is_active: boolean;
+  };
+}
+
 export default function RegisterPage() {
+  const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [orgName, setOrgName] = useState("");
+  const [organizationName, setOrganizationName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
 
-  const handleRegister = async (e: React.FormEvent) => {
+  const nameId = useId();
+  const emailId = useId();
+  const orgId = useId();
+  const passwordId = useId();
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
     setLoading(true);
+    setError(null);
 
     try {
       const response = await fetch(`${API_BASE_URL}/auth/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
-          full_name: fullName,
-          email: email,
-          organization_name: orgName,
-          password: password,
+          full_name: fullName.trim(),
+          email: email.trim(),
+          organization_name: organizationName.trim() || "Engineering Workspace",
+          password,
         }),
       });
 
       if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "Registration failed.");
+        const text = await response.text();
+        let detail = "Unable to create workspace.";
+        try {
+          const parsed = JSON.parse(text) as { detail?: string };
+          if (parsed.detail) detail = parsed.detail;
+        } catch {
+          if (text) detail = text;
+        }
+        throw new Error(detail);
       }
 
-      const data = await response.json();
+      const data = (await response.json()) as AuthResponse;
       localStorage.setItem("veritas_token", data.access_token);
       localStorage.setItem("veritas_user", JSON.stringify(data.user));
       localStorage.removeItem("veritas_project_id");
 
       router.push("/onboarding");
-    } catch (err: any) {
-      setError(err.message || "Registration failed.");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : "Failed to register account."
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="text-center">
-        <h2 className="text-2xl font-serif tracking-tight text-ink">
-          Create your <span className="italic text-accent">workspace</span>
-        </h2>
-        <p className="mt-1 text-xs text-ink-secondary">
-          Set up your organization and start tracing in minutes
-        </p>
-      </div>
+    <div>
+      <h2 className="font-serif font-normal text-3xl tracking-[-0.02em] text-ink">
+        Create your workspace
+      </h2>
+      <p className="text-xs text-ink-secondary mt-1.5">
+        Provision an isolated tenant, generate an SDK key, and log your first
+        trace in under two minutes.
+      </p>
 
       {error && (
-        <div className="p-3 rounded-lg bg-berry/10 border border-berry/25 flex items-center space-x-2 text-xs text-berry animate-enter">
-          <AlertCircle className="w-4 h-4 shrink-0" />
+        <div
+          role="alert"
+          className="mt-5 p-3 rounded border border-carmine/30 bg-carmine/10 text-carmine text-xs flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handleRegister} className="space-y-3.5">
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>
-          <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+          <label
+            htmlFor={nameId}
+            className="block text-xs font-medium text-ink-secondary mb-1.5"
+          >
             Full name
           </label>
-          <div className="relative">
-            <User className="w-4 h-4 text-ink-muted absolute left-3 top-2.5" />
-            <input
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Jane Doe"
-              className="input-field w-full pl-9 pr-3 py-2 text-xs"
-            />
-          </div>
+          <input
+            id={nameId}
+            type="text"
+            required
+            autoComplete="name"
+            placeholder="Jane Doe"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            className="input-field w-full px-3 py-2 text-xs"
+          />
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+          <label
+            htmlFor={emailId}
+            className="block text-xs font-medium text-ink-secondary mb-1.5"
+          >
             Work email
           </label>
-          <div className="relative">
-            <Mail className="w-4 h-4 text-ink-muted absolute left-3 top-2.5" />
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="jane@company.com"
-              className="input-field w-full pl-9 pr-3 py-2 text-xs"
-            />
-          </div>
+          <input
+            id={emailId}
+            type="email"
+            required
+            autoComplete="email"
+            placeholder="jane@company.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="input-field w-full px-3 py-2 text-xs"
+          />
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-secondary mb-1.5">
-            Organization name
+          <label
+            htmlFor={orgId}
+            className="block text-xs font-medium text-ink-secondary mb-1.5"
+          >
+            Organization
           </label>
-          <div className="relative">
-            <Building className="w-4 h-4 text-ink-muted absolute left-3 top-2.5" />
-            <input
-              type="text"
-              required
-              value={orgName}
-              onChange={(e) => setOrgName(e.target.value)}
-              placeholder="Acme AI"
-              className="input-field w-full pl-9 pr-3 py-2 text-xs"
-            />
-          </div>
+          <input
+            id={orgId}
+            type="text"
+            required
+            autoComplete="organization"
+            placeholder="Acme AI"
+            value={organizationName}
+            onChange={(e) => setOrganizationName(e.target.value)}
+            className="input-field w-full px-3 py-2 text-xs"
+          />
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-ink-secondary mb-1.5">
-            Password (8+ characters)
+          <label
+            htmlFor={passwordId}
+            className="block text-xs font-medium text-ink-secondary mb-1.5"
+          >
+            Password
           </label>
           <div className="relative">
-            <Lock className="w-4 h-4 text-ink-muted absolute left-3 top-2.5" />
             <input
+              id={passwordId}
               type={showPassword ? "text" : "password"}
               required
               minLength={8}
+              autoComplete="new-password"
+              placeholder="••••••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
-              className="input-field w-full pl-9 pr-10 py-2 text-xs"
+              className="input-field w-full px-3 py-2 text-xs pr-9"
             />
             <button
               type="button"
-              onClick={() => setShowPassword((p) => !p)}
-              aria-label="Toggle password visibility"
-              className="absolute right-3 top-2 text-ink-muted hover:text-ink"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-ink-muted hover:text-ink transition-colors"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? (
+                <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
             </button>
           </div>
+          <p className="text-[11px] text-ink-muted mt-1">
+            Minimum 8 characters.
+          </p>
         </div>
 
         <button
           type="submit"
           disabled={loading}
-          className="btn-primary w-full mt-2 py-2.5 px-4 text-xs inline-flex items-center justify-center space-x-2 disabled:opacity-50"
+          className="btn-primary w-full justify-center py-2.5 text-xs mt-2 disabled:opacity-60"
         >
-          <span>{loading ? "Creating account..." : "Create workspace"}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          {loading ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              <span>Provisioning workspace...</span>
+            </>
+          ) : (
+            <span>Create workspace &amp; get API key</span>
+          )}
         </button>
       </form>
 
-      <div className="pt-4 border-t border-line text-center text-xs text-ink-secondary">
-        Already have an account?{" "}
-        <Link href="/login" className="text-ink font-medium hover:underline">
+      <div className="mt-6 pt-5 border-t border-line flex items-center justify-between text-xs text-ink-secondary">
+        <span>Already have an account?</span>
+        <Link
+          href="/login"
+          className="font-medium text-accent hover:underline underline-offset-4"
+        >
           Sign in
         </Link>
       </div>

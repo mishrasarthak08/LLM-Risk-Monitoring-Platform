@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import { ThemeProvider } from "@/components/providers/ThemeContext";
 import { ToastProvider } from "@/components/providers/ToastContext";
 
 const geistSans = localFont({
@@ -37,6 +38,15 @@ export const metadata: Metadata = {
     "Trace production LLM requests, manage prompt versions with safe diffs, and run automated evaluations on your AI applications.",
 };
 
+const themeInitScript = `
+(function(){
+  try {
+    var t = localStorage.getItem('veritas_theme');
+    document.documentElement.classList.toggle('dark', t === 'dark');
+  } catch (e) {}
+})();
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -45,11 +55,16 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable} dark`}
+      className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}
       suppressHydrationWarning
     >
-      <body className="font-sans bg-canvas text-ink antialiased min-h-screen selection:bg-accent/20 selection:text-ink">
-        <ToastProvider>{children}</ToastProvider>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="font-sans bg-canvas text-ink antialiased min-h-screen selection:bg-accent/15 selection:text-ink">
+        <ThemeProvider>
+          <ToastProvider>{children}</ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -116,10 +116,10 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await expect(page.locator("text=SR 11-7 Controls")).toHaveCount(0);
     await expect(page.locator("text=SDK Quickstart")).toHaveCount(0);
 
-    // Let spline path draw animation complete cleanly before screenshot
+    // Let spline path draw animation complete cleanly before screenshot (Light default)
     await page.waitForTimeout(950);
     await page.screenshot({
-      path: path.join(screenshotsDir, "03_dashboard_dark.png"),
+      path: path.join(screenshotsDir, "03_dashboard_light.png"),
       fullPage: true,
     });
 
@@ -128,14 +128,14 @@ test.describe("Veritas — Streamlined Product & UI E2E Verification", () => {
     await page.getByRole("button", { name: "Latency", exact: true }).click();
     await page.waitForTimeout(950);
 
-    // Test Light Mode toggle
+    // Test Dark Mode toggle
     await page.click('button[aria-label="Toggle color theme"]');
     await page.waitForTimeout(300);
     await page.screenshot({
-      path: path.join(screenshotsDir, "03b_dashboard_light.png"),
+      path: path.join(screenshotsDir, "03b_dashboard_dark.png"),
       fullPage: true,
     });
-    // Switch back to Dark Mode
+    // Switch back to Light Mode
     await page.click('button[aria-label="Toggle color theme"]');
   });
 

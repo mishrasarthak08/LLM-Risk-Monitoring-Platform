@@ -1,13 +1,21 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
 import { useToast } from "@/components/providers/ToastContext";
-import { api } from "@/lib/api";
+import { Modal } from "@/components/ui/Modal";
 import {
+  api,
+  DatasetRecord,
+  getErrorMessage,
+  SpanRecord,
+  TraceRecord,
+} from "@/lib/api";
+import {
+  AlertTriangle,
   BookmarkPlus,
   Check,
   CheckCircle2,
@@ -16,17 +24,16 @@ import {
   Lock,
   RefreshCw,
   Search,
-  X,
   XCircle,
 } from "lucide-react";
 
 function getSpanTone(spanType?: string): string {
   const t = (spanType || "").toLowerCase();
   if (t.includes("retrieval") || t.includes("vector") || t.includes("embed")) {
-    return "bg-cobalt";
+    return "bg-mineral";
   }
   if (t.includes("tool") || t.includes("guard") || t.includes("parse")) {
-    return "bg-sage";
+    return "bg-viridian";
   }
   if (t.includes("eval") || t.includes("judge")) {
     return "bg-ochre";
@@ -34,7 +41,7 @@ function getSpanTone(spanType?: string): string {
   return "bg-accent";
 }
 
-function summarizeInput(payload: any): string {
+function summarizeInput(payload: Record<string, unknown> | null | undefined): string {
   if (!payload || typeof payload !== "object") return "—";
   const entries = Object.entries(payload).slice(0, 2);
   if (entries.length === 0) return "{}";
@@ -50,23 +57,30 @@ function TracesContent() {
   const initialId = searchParams.get("id");
   const initialFeature = searchParams.get("feature") || "ALL";
 
-  const [traces, setTraces] = useState<any[]>([]);
-  const [selectedTrace, setSelectedTrace] = useState<any | null>(null);
+  const [traces, setTraces] = useState<TraceRecord[]>([]);
+  const [selectedTrace, setSelectedTrace] = useState<TraceRecord | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [filterFeature, setFilterFeature] = useState<string>(initialFeature);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [copiedPayload, setCopiedPayload] = useState(false);
 
-  // Seamless Save-to-Dataset loop state
+  // Save-to-Dataset modal state
   const [showSaveModal, setShowSaveModal] = useState(false);
-  const [datasets, setDatasets] = useState<any[]>([]);
+  const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
   const [targetDatasetId, setTargetDatasetId] = useState("");
   const [caseNotes, setCaseNotes] = useState("");
   const [caseMustMention, setCaseMustMention] = useState("");
   const [caseMustNot, setCaseMustNot] = useState("");
   const [caseSeverity, setCaseSeverity] = useState<"minor" | "major" | "blocking">("major");
   const [savingToDataset, setSavingToDataset] = useState(false);
+
+  const searchInputId = useId();
+  const dsSelectId = useId();
+  const mentionInputId = useId();
+  const mustNotInputId = useId();
+  const severitySelectId = useId();
+  const notesInputId = useId();
 
   const loadTraces = useCallback(async () => {
     setLoading(true);
@@ -82,7 +96,7 @@ function TracesContent() {
         }
       }
       if (list.length > 0) {
-        setSelectedTrace((prev: any) =>
+        setSelectedTrace((prev: TraceRecord | null) =>
           prev && list.some((x) => x.id === prev.id) ? prev : list[0]
         );
       } else {
@@ -137,7 +151,9 @@ function TracesContent() {
 
   const openSaveToDataset = async () => {
     if (!selectedTrace) return;
-    setCaseNotes(`Captured from trace ${selectedTrace.id.slice(0, 8)} (${selectedTrace.feature_name})`);
+    setCaseNotes(
+      `Captured from trace ${selectedTrace.id.slice(0, 8)} (${selectedTrace.feature_name})`
+    );
     setCaseSeverity(selectedTrace.status !== "SUCCESS" ? "blocking" : "major");
     setShowSaveModal(true);
     try {
@@ -182,10 +198,10 @@ function TracesContent() {
         description: "Open Evaluations → Test Datasets to run regression checks against it.",
         tone: "success",
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Failed to save case",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
@@ -200,13 +216,20 @@ function TracesContent() {
         subtitle="Inspect LLM requests, span latencies, token usage, and outputs"
       />
 
-      <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-5">
-        {/* Filter Bar */}
-        <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-3 animate-enter">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+      <main className="p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
+        {/* Filter Strip */}
+        <div className="border border-line bg-surface p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
             <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-ink-muted" />
+              <label htmlFor={searchInputId} className="sr-only">
+                Search traces by ID, feature, or text
+              </label>
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-2.5 text-ink-muted"
+                aria-hidden="true"
+              />
               <input
+                id={searchInputId}
                 type="text"
                 placeholder="Search ID, feature, or text..."
                 value={searchQuery}
@@ -231,15 +254,22 @@ function TracesContent() {
               </select>
             )}
 
-            <div className="flex items-center bg-canvas border border-line rounded-lg p-0.5">
+            <div
+              role="tablist"
+              aria-label="Filter traces by status"
+              className="inline-flex items-center bg-canvas border border-line-control rounded p-0.5"
+            >
               {["ALL", "SUCCESS", "REFUSAL", "ERROR"].map((status) => (
                 <button
                   key={status}
+                  type="button"
+                  role="tab"
+                  aria-selected={filterStatus === status}
                   onClick={() => setFilterStatus(status)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded-[3px] text-[11px] font-medium transition-colors ${
                     filterStatus === status
-                      ? "bg-primary-bg text-primary-fg shadow-sm"
-                      : "text-ink-muted hover:text-ink"
+                      ? "bg-primary-bg text-primary-fg"
+                      : "text-ink-secondary hover:text-ink"
                   }`}
                 >
                   {status === "ALL" ? "All" : status}
@@ -248,29 +278,33 @@ function TracesContent() {
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 text-xs text-ink-muted">
+          <div className="flex items-center space-x-3 text-xs text-ink-secondary">
             <span className="font-mono tabular-nums">{filtered.length} traces</span>
             <button
+              type="button"
               onClick={loadTraces}
               className="btn-secondary p-1.5"
               title="Refresh traces"
               aria-label="Refresh traces"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-accent" : ""}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? "animate-spin text-accent" : ""}`}
+                aria-hidden="true"
+              />
             </button>
           </div>
         </div>
 
-        {/* Master-Detail View */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-[560px]">
-          {/* Trace List */}
-          <div className="lg:col-span-5 surface-card overflow-hidden flex flex-col animate-enter-1">
-            <div className="px-4 py-2.5 border-b border-line bg-subtle/50 flex items-center justify-between text-xs font-medium text-ink-secondary">
+        {/* Unified Master-Detail Split Sheet */}
+        <div className="border border-line bg-surface grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line min-h-[560px]">
+          {/* Left Request Index */}
+          <div className="lg:col-span-5 flex flex-col">
+            <div className="px-4 py-2.5 border-b border-line bg-subtle flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em] text-ink-secondary">
               <span>Requests</span>
-              <span className="text-[10px] font-mono text-ink-muted">Newest first</span>
+              <span className="text-ink-muted">Newest first</span>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-line max-h-[680px]">
+            <div className="flex-1 overflow-y-auto divide-y divide-line max-h-[360px] lg:max-h-[680px]">
               {filtered.length === 0 ? (
                 <div className="p-8 text-center text-xs text-ink-muted">
                   {loading
@@ -282,33 +316,36 @@ function TracesContent() {
                   const isSelected = selectedTrace?.id === trace.id;
                   const relLat = Math.max(
                     6,
-                    Math.round((Number(trace.latency_ms || 0) / maxFilteredLatency) * 100)
+                    Math.round(
+                      (Number(trace.latency_ms || 0) / maxFilteredLatency) * 100
+                    )
                   );
                   const isSlow = relLat >= 85;
                   return (
                     <button
                       key={trace.id}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setSelectedTrace(trace)}
-                      className={`relative w-full text-left p-3.5 transition-colors block ${
-                        isSelected ? "bg-subtle" : "hover:bg-subtle/40"
+                      className={`w-full text-left p-3.5 transition-colors block border-l-2 ${
+                        isSelected
+                          ? "bg-subtle border-accent"
+                          : "border-transparent hover:bg-subtle/45"
                       }`}
                     >
-                      {isSelected && (
-                        <span className="absolute left-0 top-2 bottom-2 w-[2.5px] bg-accent rounded-r-full" />
-                      )}
-
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-ink truncate">
                           {trace.feature_name}
                         </span>
                         {trace.status === "SUCCESS" ? (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sage/10 text-sage border border-sage/25 shrink-0">
-                            OK
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-viridian/10 text-viridian border border-viridian/30 shrink-0">
+                            <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>OK</span>
                           </span>
                         ) : (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-berry/10 text-berry border border-berry/25 shrink-0">
-                            {trace.status}
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-carmine/10 text-carmine border border-carmine/30 shrink-0">
+                            <XCircle className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>{trace.status}</span>
                           </span>
                         )}
                       </div>
@@ -318,20 +355,28 @@ function TracesContent() {
                       </p>
 
                       <div className="flex items-center justify-between gap-2 mt-2">
-                        <div className="flex items-center space-x-2 text-[10px] text-ink-muted font-mono tabular-nums">
+                        <div className="flex items-center space-x-2 text-[11px] text-ink-muted font-mono tabular-nums">
                           <span>{trace.id.slice(0, 8)}</span>
                           <span>·</span>
-                          <span className={isSlow ? "text-ochre font-semibold" : ""}>
-                            {trace.latency_ms}ms
+                          <span
+                            className={`inline-flex items-center space-x-1 ${
+                              isSlow ? "text-ochre font-semibold" : ""
+                            }`}
+                          >
+                            {isSlow && (
+                              <AlertTriangle className="w-2.5 h-2.5" aria-hidden="true" />
+                            )}
+                            <span>{trace.latency_ms}ms</span>
                           </span>
                           <span>·</span>
                           <span>{trace.total_tokens || 0} tok</span>
                         </div>
-                        <div className="w-14 h-1 rounded-full bg-canvas overflow-hidden shrink-0">
+                        <div
+                          className="w-16 h-1 bg-code border border-line overflow-hidden shrink-0"
+                          aria-hidden="true"
+                        >
                           <div
-                            className={`h-full rounded-full ${
-                              isSlow ? "bg-ochre" : "bg-cobalt"
-                            }`}
+                            className={`h-full ${isSlow ? "bg-ochre" : "bg-mineral"}`}
                             style={{ width: `${relLat}%` }}
                           />
                         </div>
@@ -343,107 +388,122 @@ function TracesContent() {
             </div>
           </div>
 
-          {/* Detail Inspector */}
-          <div className="lg:col-span-7 surface-card p-5 flex flex-col overflow-hidden animate-enter-2">
+          {/* Right Detail Dossier */}
+          <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col overflow-hidden">
             {selectedTrace ? (
               <div
                 key={selectedTrace.id}
-                className="space-y-5 overflow-y-auto max-h-[680px] animate-panel"
+                className="space-y-5 overflow-y-auto lg:max-h-[680px] animate-panel"
               >
-                {/* Header */}
+                {/* Trace Header */}
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-line">
                   <div className="min-w-0">
-                    <div className="flex items-center space-x-2">
-                      <h2 className="text-sm font-semibold text-ink truncate">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <h2 className="text-base font-semibold text-ink truncate">
                         {selectedTrace.feature_name}
                       </h2>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle border border-line text-ink-secondary">
+                      <span className="text-[10px] font-mono uppercase tracking-[0.06em] px-1.5 py-0.5 rounded-[2px] bg-subtle border border-line text-ink-secondary">
                         {selectedTrace.trace_type}
                       </span>
                     </div>
-                    <p className="text-[11px] font-mono text-ink-muted mt-0.5 truncate">
+                    <p className="text-[11px] font-mono text-ink-muted mt-1 break-all">
                       {selectedTrace.id}
                     </p>
                   </div>
-                  <div className="flex items-center space-x-2">
+
+                  <div className="flex items-center flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={openSaveToDataset}
-                      className="btn-secondary px-2.5 py-1 text-[11px] inline-flex items-center space-x-1.5"
+                      className="btn-secondary px-2.5 py-1.5 text-xs inline-flex items-center space-x-1.5"
                     >
-                      <BookmarkPlus className="w-3.5 h-3.5 text-accent" />
+                      <BookmarkPlus className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
                       <span>Save to Dataset</span>
                     </button>
                     {selectedTrace.status === "SUCCESS" ? (
-                      <span className="inline-flex items-center space-x-1 text-xs font-mono text-sage shrink-0">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span className="inline-flex items-center space-x-1 text-xs font-mono px-2 py-1 rounded-[2px] bg-viridian/10 text-viridian border border-viridian/30 shrink-0">
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>SUCCESS</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center space-x-1 text-xs font-mono text-berry shrink-0">
-                        <XCircle className="w-3.5 h-3.5" />
+                      <span className="inline-flex items-center space-x-1 text-xs font-mono px-2 py-1 rounded-[2px] bg-carmine/10 text-carmine border border-carmine/30 shrink-0">
+                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{selectedTrace.status}</span>
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* Metrics Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-canvas border border-line rounded-xl p-3.5">
-                  <div>
-                    <span className="block text-[10px] font-mono uppercase text-ink-muted">Latency</span>
+                {/* Ruled 4-Cell Metrics Bar */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-line bg-canvas/50">
+                  <div className="py-3 px-3 sm:px-4 border-b border-r sm:border-b-0 border-line">
+                    <span className="block text-[10px] font-mono uppercase tracking-[0.06em] text-ink-muted">
+                      Latency
+                    </span>
                     <span className="text-sm font-semibold font-mono text-accent tabular-nums">
                       {selectedTrace.latency_ms} ms
                     </span>
                   </div>
-                  <div>
-                    <span className="block text-[10px] font-mono uppercase text-ink-muted">Est. Cost</span>
-                    <span className="text-sm font-semibold font-mono text-sage tabular-nums">
+                  <div className="py-3 px-3 sm:px-4 border-b sm:border-b-0 sm:border-r border-line">
+                    <span className="block text-[10px] font-mono uppercase tracking-[0.06em] text-ink-muted">
+                      Est. Cost
+                    </span>
+                    <span className="text-sm font-semibold font-mono text-viridian tabular-nums">
                       ${Number(selectedTrace.cost_usd ?? 0).toFixed(6)}
                     </span>
                   </div>
-                  <div>
-                    <span className="block text-[10px] font-mono uppercase text-ink-muted">Input Tokens</span>
-                    <span className="text-sm font-semibold font-mono text-cobalt tabular-nums">
+                  <div className="py-3 px-3 sm:px-4 border-r border-line">
+                    <span className="block text-[10px] font-mono uppercase tracking-[0.06em] text-ink-muted">
+                      Input Tokens
+                    </span>
+                    <span className="text-sm font-semibold font-mono text-mineral tabular-nums">
                       {selectedTrace.input_tokens || 0}
                     </span>
                   </div>
-                  <div>
-                    <span className="block text-[10px] font-mono uppercase text-ink-muted">Output Tokens</span>
+                  <div className="py-3 px-3 sm:px-4">
+                    <span className="block text-[10px] font-mono uppercase tracking-[0.06em] text-ink-muted">
+                      Output Tokens
+                    </span>
                     <span className="text-sm font-semibold font-mono text-ink tabular-nums">
                       {selectedTrace.output_tokens || 0}
                     </span>
                   </div>
                 </div>
 
-                {/* Error Notice */}
+                {/* Error Message Banner */}
                 {selectedTrace.error_message && (
-                  <div className="p-3 rounded-lg bg-berry/10 border border-berry/25 text-xs text-berry">
-                    <span className="font-medium">Error: </span>
-                    {selectedTrace.error_message}
+                  <div
+                    role="alert"
+                    className="p-3 border border-carmine/35 bg-carmine/10 text-xs text-carmine flex items-start space-x-2"
+                  >
+                    <XCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <span className="font-semibold">Error: </span>
+                      <span>{selectedTrace.error_message}</span>
+                    </div>
                   </div>
                 )}
 
-                {/* Real Span Waterfall */}
+                {/* Execution Spans */}
                 <div className="space-y-2">
-                  <div className="flex items-center space-x-1.5 text-xs font-medium text-ink-secondary">
-                    <Layers className="w-3.5 h-3.5 text-cobalt" />
+                  <div className="flex items-center space-x-1.5 text-xs font-medium text-ink">
+                    <Layers className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                     <span>Execution Spans</span>
                   </div>
-                  <div className="bg-canvas border border-line rounded-xl p-3.5 space-y-2.5 font-mono text-xs">
+                  <div className="bg-canvas border border-line p-3.5 space-y-2.5 font-mono text-xs">
                     <div className="flex items-center justify-between">
                       <span className="text-ink font-medium">{selectedTrace.feature_name}</span>
-                      <span className="text-ink-muted tabular-nums">
+                      <span className="text-ink-secondary tabular-nums">
                         {selectedTrace.latency_ms}ms
                       </span>
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-subtle overflow-hidden">
-                      <div className="h-full bg-accent w-full rounded-full" />
+                    <div className="w-full h-1.5 bg-subtle overflow-hidden">
+                      <div className="h-full bg-accent w-full" />
                     </div>
 
                     {selectedTrace.spans && selectedTrace.spans.length > 0 && (
                       <div className="pt-2.5 space-y-2.5 border-t border-line">
-                        {selectedTrace.spans.map((sp: any) => {
+                        {selectedTrace.spans.map((sp: SpanRecord) => {
                           const pct =
                             selectedTrace.latency_ms > 0
                               ? Math.min(
@@ -459,11 +519,11 @@ function TracesContent() {
                                 )
                               : 100;
                           return (
-                            <div key={sp.id} className="space-y-1 pl-3 border-l border-line">
+                            <div key={sp.id} className="space-y-1 pl-3 border-l border-line-strong">
                               <div className="flex items-center justify-between text-[11px]">
                                 <div className="flex items-center space-x-2">
                                   <span className="text-ink">{sp.name}</span>
-                                  <span className="text-[10px] text-ink-muted bg-subtle px-1.5 py-0.5 rounded">
+                                  <span className="text-[10px] text-ink-secondary bg-subtle border border-line px-1.5 py-0.5 rounded-[2px]">
                                     {sp.span_type}
                                   </span>
                                 </div>
@@ -471,10 +531,10 @@ function TracesContent() {
                                   {sp.latency_ms}ms
                                 </span>
                               </div>
-                              <div className="w-full h-1.5 rounded-full bg-subtle overflow-hidden">
+                              <div className="w-full h-1.5 bg-subtle overflow-hidden">
                                 <div
                                   style={{ width: `${pct}%` }}
-                                  className={`h-full rounded-full ${getSpanTone(sp.span_type)}`}
+                                  className={`h-full ${getSpanTone(sp.span_type)}`}
                                 />
                               </div>
                             </div>
@@ -487,17 +547,18 @@ function TracesContent() {
 
                 {/* Input Payload */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-medium text-ink-secondary">
+                  <div className="flex items-center justify-between text-xs font-medium text-ink">
                     <div className="flex items-center space-x-2">
                       <span>Input Payload</span>
                       {hasRedactedPii && (
-                        <span className="inline-flex items-center space-x-1 text-[10px] font-mono text-cobalt bg-cobalt/10 border border-cobalt/25 px-1.5 py-0.5 rounded">
-                          <Lock className="w-2.5 h-2.5" />
+                        <span className="inline-flex items-center space-x-1 text-[10px] font-mono text-mineral bg-mineral/10 border border-mineral/30 px-1.5 py-0.5 rounded-[2px]">
+                          <Lock className="w-2.5 h-2.5" aria-hidden="true" />
                           <span>PII Redacted</span>
                         </span>
                       )}
                     </div>
                     <button
+                      type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(
                           JSON.stringify(selectedTrace.input_payload, null, 2)
@@ -506,32 +567,32 @@ function TracesContent() {
                         toast({ title: "Input JSON copied", tone: "success" });
                         setTimeout(() => setCopiedPayload(false), 1800);
                       }}
-                      className="text-[11px] text-ink-muted hover:text-ink inline-flex items-center space-x-1 transition-colors"
+                      className="text-[11px] text-ink-secondary hover:text-ink inline-flex items-center space-x-1 transition-colors"
                     >
                       {copiedPayload ? (
                         <>
-                          <Check className="w-3 h-3 text-sage" />
+                          <Check className="w-3 h-3 text-viridian" aria-hidden="true" />
                           <span>Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3 h-3" />
+                          <Copy className="w-3 h-3" aria-hidden="true" />
                           <span>Copy JSON</span>
                         </>
                       )}
                     </button>
                   </div>
-                  <pre className="bg-code border border-line rounded-xl p-3.5 text-xs text-ink-secondary font-mono overflow-x-auto leading-relaxed">
+                  <pre className="bg-code border border-line p-3.5 text-xs text-ink font-mono overflow-x-auto leading-relaxed">
                     {JSON.stringify(selectedTrace.input_payload, null, 2)}
                   </pre>
                 </div>
 
                 {/* Output */}
                 <div className="space-y-2">
-                  <span className="block text-xs font-medium text-ink-secondary">
+                  <span className="block text-xs font-medium text-ink">
                     Completion Output
                   </span>
-                  <div className="bg-code border border-line rounded-xl p-3.5 text-xs text-ink whitespace-pre-wrap leading-relaxed">
+                  <div className="bg-code border border-line p-3.5 text-xs text-ink whitespace-pre-wrap leading-relaxed">
                     {selectedTrace.output_text ||
                       selectedTrace.error_message ||
                       "No completion text recorded."}
@@ -546,124 +607,139 @@ function TracesContent() {
           </div>
         </div>
 
-        {/* Save-to-Dataset Modal */}
-        {showSaveModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-panel">
-            <div className="animate-modal surface-card p-6 max-w-md w-full space-y-4 shadow-2xl border-line-strong">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-ink">
-                  Save Trace to Test Dataset
-                </h3>
-                <button
-                  onClick={() => setShowSaveModal(false)}
-                  className="text-ink-muted hover:text-ink"
+        {/* Accessible Modal: Save Trace to Dataset */}
+        <Modal
+          open={showSaveModal}
+          onClose={() => setShowSaveModal(false)}
+          title="Save Trace to Test Dataset"
+          size="md"
+        >
+          {datasets.length === 0 ? (
+            <div className="space-y-3 text-xs text-ink-secondary">
+              <p>No datasets exist in this project yet. Create one in Evaluations first.</p>
+              <Link
+                href="/evaluations?tab=datasets"
+                onClick={() => setShowSaveModal(false)}
+                className="btn-primary inline-block px-3 py-1.5 text-xs"
+              >
+                Go to Datasets
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSaveToDataset} className="space-y-3.5">
+              <div>
+                <label
+                  htmlFor={dsSelectId}
+                  className="block text-xs font-medium text-ink-secondary mb-1"
                 >
-                  <X className="w-4 h-4" />
-                </button>
+                  Target Dataset
+                </label>
+                <select
+                  id={dsSelectId}
+                  value={targetDatasetId}
+                  onChange={(e) => setTargetDatasetId(e.target.value)}
+                  className="input-field w-full px-3 py-2 text-xs"
+                >
+                  {datasets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              {datasets.length === 0 ? (
-                <div className="space-y-3 text-xs text-ink-secondary">
-                  <p>No datasets exist in this project yet. Create one in Evaluations first.</p>
-                  <Link href="/evaluations?tab=datasets" className="btn-primary inline-block px-3 py-1.5 text-xs">
-                    Go to Datasets
-                  </Link>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor={mentionInputId}
+                    className="block text-xs font-medium text-ink-secondary mb-1"
+                  >
+                    Must Mention
+                  </label>
+                  <input
+                    id={mentionInputId}
+                    type="text"
+                    value={caseMustMention}
+                    onChange={(e) => setCaseMustMention(e.target.value)}
+                    placeholder="comma-separated"
+                    className="input-field w-full px-2.5 py-1.5 text-xs"
+                  />
                 </div>
-              ) : (
-                <form onSubmit={handleSaveToDataset} className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-ink-secondary mb-1">
-                      Target Dataset
-                    </label>
-                    <select
-                      value={targetDatasetId}
-                      onChange={(e) => setTargetDatasetId(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      {datasets.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label
+                    htmlFor={mustNotInputId}
+                    className="block text-xs font-medium text-ink-secondary mb-1"
+                  >
+                    Must Not Mention
+                  </label>
+                  <input
+                    id={mustNotInputId}
+                    type="text"
+                    value={caseMustNot}
+                    onChange={(e) => setCaseMustNot(e.target.value)}
+                    placeholder="comma-separated"
+                    className="input-field w-full px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-ink-secondary mb-1">
-                        Must Mention
-                      </label>
-                      <input
-                        type="text"
-                        value={caseMustMention}
-                        onChange={(e) => setCaseMustMention(e.target.value)}
-                        placeholder="comma-separated"
-                        className="input-field w-full px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-ink-secondary mb-1">
-                        Must Not Mention
-                      </label>
-                      <input
-                        type="text"
-                        value={caseMustNot}
-                        onChange={(e) => setCaseMustNot(e.target.value)}
-                        placeholder="comma-separated"
-                        className="input-field w-full px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                  </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor={severitySelectId}
+                    className="block text-xs font-medium text-ink-secondary mb-1"
+                  >
+                    Severity
+                  </label>
+                  <select
+                    id={severitySelectId}
+                    value={caseSeverity}
+                    onChange={(e) =>
+                      setCaseSeverity(e.target.value as "minor" | "major" | "blocking")
+                    }
+                    className="input-field w-full px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="minor">Minor</option>
+                    <option value="major">Major</option>
+                    <option value="blocking">Blocking</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor={notesInputId}
+                    className="block text-xs font-medium text-ink-secondary mb-1"
+                  >
+                    Scenario Notes
+                  </label>
+                  <input
+                    id={notesInputId}
+                    type="text"
+                    value={caseNotes}
+                    onChange={(e) => setCaseNotes(e.target.value)}
+                    className="input-field w-full px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-ink-secondary mb-1">
-                        Severity
-                      </label>
-                      <select
-                        value={caseSeverity}
-                        onChange={(e) => setCaseSeverity(e.target.value as any)}
-                        className="input-field w-full px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="minor">Minor</option>
-                        <option value="major">Major</option>
-                        <option value="blocking">Blocking</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-ink-secondary mb-1">
-                        Scenario Notes
-                      </label>
-                      <input
-                        type="text"
-                        value={caseNotes}
-                        onChange={(e) => setCaseNotes(e.target.value)}
-                        className="input-field w-full px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end space-x-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowSaveModal(false)}
-                      className="btn-secondary px-3 py-1.5 text-xs"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingToDataset}
-                      className="btn-primary px-4 py-1.5 text-xs"
-                    >
-                      {savingToDataset ? "Saving..." : "Save Case"}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          </div>
-        )}
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveModal(false)}
+                  className="btn-secondary px-3 py-1.5 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingToDataset}
+                  className="btn-primary px-4 py-1.5 text-xs"
+                >
+                  {savingToDataset ? "Saving..." : "Save Case"}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
       </main>
     </>
   );

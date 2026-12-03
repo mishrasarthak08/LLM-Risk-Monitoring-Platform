@@ -5,7 +5,18 @@ import Link from "next/link";
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
 import { useToast } from "@/components/providers/ToastContext";
-import { api } from "@/lib/api";
+import {
+  api,
+  DriftEventRecord,
+  getErrorMessage,
+  RegressionRunRecord,
+  TraceRecord,
+} from "@/lib/api";
+import {
+  ChartMetric,
+  TelemetryBucket,
+  TelemetryChart,
+} from "@/components/charts/TelemetryChart";
 import {
   Activity,
   AlertTriangle,
@@ -21,36 +32,21 @@ import {
   XCircle,
 } from "lucide-react";
 
-type ChartMetric = "latency" | "volume" | "cost" | "errors";
 type TimeWindow = "all" | "7d" | "24h";
 
-const FEATURE_PALETTE = ["bg-accent", "bg-cobalt", "bg-sage", "bg-ochre"];
-
-function buildSmoothPath(points: { x: number; y: number }[]): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i];
-    const p1 = points[i + 1];
-    const cx = ((p0.x + p1.x) / 2).toFixed(1);
-    d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-  }
-  return d;
-}
+const FEATURE_PALETTE = ["bg-accent", "bg-mineral", "bg-viridian", "bg-ochre"];
 
 export default function OverviewPage() {
   const { activeProject } = useProject();
   const { toast } = useToast();
-  const [traces, setTraces] = useState<any[]>([]);
-  const [regressions, setRegressions] = useState<any[]>([]);
-  const [alerts, setAlerts] = useState<any[]>([]);
+  const [traces, setTraces] = useState<TraceRecord[]>([]);
+  const [regressions, setRegressions] = useState<RegressionRunRecord[]>([]);
+  const [alerts, setAlerts] = useState<DriftEventRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
   const [evaluatingDrift, setEvaluatingDrift] = useState(false);
   const [alertFilter, setAlertFilter] = useState<"open" | "resolved">("open");
-  const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
   const [chartMetric, setChartMetric] = useState<ChartMetric>("latency");
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
 
@@ -66,8 +62,8 @@ export default function OverviewPage() {
       setTraces(Array.isArray(tracesData) ? tracesData : []);
       setRegressions(Array.isArray(regData) ? regData : []);
       setAlerts(Array.isArray(alertData) ? alertData : []);
-    } catch (err: any) {
-      setError(err.message || "Failed to load project metrics.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load project metrics."));
     } finally {
       setLoading(false);
     }
@@ -140,7 +136,13 @@ export default function OverviewPage() {
   const featureBreakdown = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; count: number; totalLatency: number; totalCost: number; okCount: number }
+      {
+        name: string;
+        count: number;
+        totalLatency: number;
+        totalCost: number;
+        okCount: number;
+      }
     >();
     filteredTraces.forEach((t) => {
       const key = t.feature_name || "default";
@@ -161,15 +163,16 @@ export default function OverviewPage() {
       .map((item) => ({
         ...item,
         avgLatency: Math.round(item.totalLatency / item.count),
-        sharePct: Math.round((item.count / Math.max(1, filteredTraces.length)) * 100),
+        sharePct: Math.round(
+          (item.count / Math.max(1, filteredTraces.length)) * 100
+        ),
         passPct: Math.round((item.okCount / item.count) * 100),
       }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
   }, [filteredTraces]);
 
-  // Bucket traces into chronological telemetry slices
-  const chartBuckets = useMemo(() => {
+  const chartBuckets: TelemetryBucket[] = useMemo(() => {
     if (filteredTraces.length === 0) return [];
     const sorted = [...filteredTraces].sort(
       (a, b) =>
@@ -177,14 +180,7 @@ export default function OverviewPage() {
     );
     const bucketCount = Math.min(12, Math.max(2, sorted.length));
     const chunkSize = Math.max(1, Math.ceil(sorted.length / bucketCount));
-    const buckets: {
-      label: string;
-      fullTime: string;
-      count: number;
-      avgLatency: number;
-      cost: number;
-      errors: number;
-    }[] = [];
+    const buckets: TelemetryBucket[] = [];
 
     for (let i = 0; i < sorted.length; i += chunkSize) {
       const slice = sorted.slice(i, i + chunkSize);
@@ -214,76 +210,6 @@ export default function OverviewPage() {
     return buckets;
   }, [filteredTraces]);
 
-  const svgWidth = 640;
-  const svgHeight = 180;
-  const padX = 14;
-  const padY = 18;
-
-  const chartSeries = useMemo(() => {
-    if (chartBuckets.length === 0) {
-      return {
-        values: [] as number[],
-        maxVal: 1,
-        points: [] as { x: number; y: number }[],
-        linePath: "",
-        areaPath: "",
-        strokeVar: "--accent-rgb",
-        unit: "ms",
-      };
-    }
-
-    const values = chartBuckets.map((b) =>
-      chartMetric === "latency"
-        ? b.avgLatency
-        : chartMetric === "volume"
-        ? b.count
-        : chartMetric === "cost"
-        ? Number((b.cost * 1000).toFixed(4)) // millidollars for clear plot scale
-        : b.errors
-    );
-    const maxVal = Math.max(
-      chartMetric === "errors" ? 1 : 0.0001,
-      ...values
-    );
-    const usableW = svgWidth - padX * 2;
-    const usableH = svgHeight - padY * 2;
-
-    const points = values.map((val, idx) => {
-      const x =
-        values.length === 1
-          ? svgWidth / 2
-          : padX + (idx / (values.length - 1)) * usableW;
-      const y = padY + usableH - (val / maxVal) * usableH;
-      return { x, y };
-    });
-
-    const linePath = buildSmoothPath(points);
-    const areaPath =
-      points.length > 0
-        ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${svgHeight - 6} L ${points[0].x.toFixed(1)} ${svgHeight - 6} Z`
-        : "";
-
-    const strokeVar =
-      chartMetric === "latency"
-        ? "--accent-rgb"
-        : chartMetric === "volume"
-        ? "--cobalt-rgb"
-        : chartMetric === "cost"
-        ? "--sage-rgb"
-        : "--berry-rgb";
-
-    const unit =
-      chartMetric === "latency"
-        ? "ms"
-        : chartMetric === "volume"
-        ? "req"
-        : chartMetric === "cost"
-        ? "m$"
-        : "err";
-
-    return { values, maxVal, points, linePath, areaPath, strokeVar, unit };
-  }, [chartBuckets, chartMetric]);
-
   const openAlerts = alerts.filter((a) => a.triage_status !== "RESOLVED");
   const resolvedAlerts = alerts.filter((a) => a.triage_status === "RESOLVED");
   const visibleAlerts = alertFilter === "open" ? openAlerts : resolvedAlerts;
@@ -302,10 +228,10 @@ export default function OverviewPage() {
         tone: "success",
       });
       await loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Failed to update alert",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
@@ -325,12 +251,13 @@ export default function OverviewPage() {
             ? `${detected.length} production drift alert(s) surfaced`
             : "Health check complete — no anomalies detected",
         description: `Analyzed feature "${primaryFeature}" across trailing 24h`,
-        tone: Array.isArray(detected) && detected.length > 0 ? "info" : "success",
+        tone:
+          Array.isArray(detected) && detected.length > 0 ? "info" : "success",
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Drift check failed",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
@@ -348,7 +275,11 @@ export default function OverviewPage() {
             : "Workspace telemetry and recent activity"
         }
         actions={
-          <div className="hidden sm:flex items-center bg-surface border border-line rounded-lg p-0.5 text-[11px] font-mono">
+          <div
+            role="group"
+            aria-label="Time window filter"
+            className="inline-flex items-center border border-line-control bg-canvas rounded p-0.5 text-[11px] font-mono"
+          >
             {(
               [
                 { id: "all", label: "All" },
@@ -359,11 +290,12 @@ export default function OverviewPage() {
               <button
                 key={w.id}
                 type="button"
+                aria-pressed={timeWindow === w.id}
                 onClick={() => setTimeWindow(w.id)}
-                className={`px-2 py-1 rounded-md transition-colors ${
+                className={`px-2 py-1 rounded-[3px] transition-colors ${
                   timeWindow === w.id
                     ? "bg-primary-bg text-primary-fg font-medium"
-                    : "text-ink-muted hover:text-ink"
+                    : "text-ink-secondary hover:text-ink"
                 }`}
               >
                 {w.label}
@@ -373,19 +305,23 @@ export default function OverviewPage() {
         }
       />
 
-      <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
+      <main className="p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
         {error && (
-          <div className="p-3 rounded-lg border border-berry/25 bg-berry/10 text-xs text-berry animate-enter">
-            {error}
+          <div
+            role="alert"
+            className="p-3.5 border border-carmine/40 bg-carmine/10 text-xs text-carmine flex items-center space-x-2"
+          >
+            <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </div>
         )}
 
-        {/* Empty Onboarding State */}
+        {/* Empty Project State */}
         {!loading && filteredTraces.length === 0 && (
-          <div className="surface-card p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-enter">
+          <div className="border border-line bg-surface p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center space-x-2 text-sm font-semibold text-ink">
-                <Terminal className="w-4 h-4 text-accent" />
+                <Terminal className="w-4 h-4 text-accent" aria-hidden="true" />
                 <span>
                   {timeWindow === "all"
                     ? "No traces recorded yet"
@@ -398,7 +334,7 @@ export default function OverviewPage() {
             </div>
             <div className="flex items-center space-x-2 shrink-0">
               <Link href="/onboarding" className="btn-accent text-xs px-3.5 py-2">
-                Setup SDK
+                Connect SDK
               </Link>
               <Link href="/projects" className="btn-secondary text-xs px-3.5 py-2">
                 API Keys
@@ -407,265 +343,121 @@ export default function OverviewPage() {
           </div>
         )}
 
-        {/* Top 4 KPIs with Staggered Reveal */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="surface-card surface-interactive p-4 animate-enter">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Requests</span>
-              <span className="p-1.5 rounded-lg bg-cobalt/10 text-cobalt">
-                <Activity className="w-3.5 h-3.5" />
+        {/* 4-Column Ruled Telemetry Ledger */}
+        <section
+          aria-label="Key telemetry metrics"
+          className="border border-line bg-surface grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <div className="p-4 xl:p-5 border-b sm:border-r lg:border-b-0 border-line">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
+              <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
+                Requests
               </span>
+              <Activity className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-xl xl:text-2xl font-medium tracking-tight text-ink tabular-nums whitespace-nowrap">
                 {loading ? "—" : metrics.totalRequests.toLocaleString()}
               </span>
               {metrics.passRate !== null && (
-                <span className="text-[11px] font-mono text-sage">
+                <span className="text-[11px] font-mono text-viridian tabular-nums whitespace-nowrap">
                   {metrics.passRate}% OK
                 </span>
               )}
             </div>
           </div>
 
-          <div className="surface-card surface-interactive p-4 animate-enter-1">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Latency (Avg / P95)</span>
-              <span className="p-1.5 rounded-lg bg-accent/10 text-accent">
-                <Clock className="w-3.5 h-3.5" />
+          <div className="p-4 xl:p-5 border-b lg:border-b-0 lg:border-r border-line">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
+              <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
+                Latency (Avg)
               </span>
+              <Clock className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-xl xl:text-2xl font-medium tracking-tight text-ink tabular-nums whitespace-nowrap">
                 {metrics.avgLatency !== null ? `${metrics.avgLatency} ms` : "—"}
               </span>
               {metrics.p95Latency !== null && (
-                <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
-                  P95: {metrics.p95Latency} ms
+                <span className="text-[11px] font-mono text-ink-muted tabular-nums whitespace-nowrap">
+                  P95 {metrics.p95Latency} ms
                 </span>
               )}
             </div>
           </div>
 
-          <div className="surface-card surface-interactive p-4 animate-enter-2">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Estimated Spend</span>
-              <span className="p-1.5 rounded-lg bg-sage/10 text-sage">
-                <DollarSign className="w-3.5 h-3.5" />
+          <div className="p-4 xl:p-5 border-b sm:border-b-0 sm:border-r border-line">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
+              <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
+                Estimated Spend
               </span>
+              <DollarSign className="w-3.5 h-3.5 text-viridian" aria-hidden="true" />
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-xl xl:text-2xl font-medium tracking-tight text-ink tabular-nums whitespace-nowrap">
                 {filteredTraces.length > 0 ? `$${metrics.totalCost.toFixed(4)}` : "—"}
               </span>
-              <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
+              <span className="text-[11px] font-mono text-ink-muted tabular-nums whitespace-nowrap">
                 {metrics.totalTokens.toLocaleString()} tok
               </span>
             </div>
           </div>
 
-          <div className="surface-card surface-interactive p-4 animate-enter-3">
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Errors &amp; Refusals</span>
-              <span
-                className={`p-1.5 rounded-lg ${
-                  metrics.errorCount > 0
-                    ? "bg-berry/10 text-berry"
-                    : "bg-sage/10 text-sage"
-                }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5" />
+          <div className="p-4 xl:p-5">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
+              <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
+                Errors &amp; Refusals
               </span>
+              <AlertTriangle
+                className={`w-3.5 h-3.5 ${
+                  metrics.errorCount > 0 ? "text-carmine" : "text-viridian"
+                }`}
+                aria-hidden="true"
+              />
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-xl xl:text-2xl font-medium tracking-tight text-ink tabular-nums whitespace-nowrap">
                 {metrics.errorRate !== null ? `${metrics.errorRate}%` : "—"}
               </span>
               {filteredTraces.length > 0 && (
-                <span className="text-[11px] font-mono text-ink-secondary tabular-nums">
-                  {metrics.errorCount} non-200
+                <span className="text-[11px] font-mono text-ink-muted tabular-nums whitespace-nowrap">
+                  {metrics.errorCount} flagged
                 </span>
               )}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Interactive Spline Telemetry + Alerts/CI */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Interactive Chart Panel (7 cols) */}
-          <div className="lg:col-span-7 surface-card p-5 flex flex-col justify-between animate-enter-2">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-line">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">
-                  Latency &amp; Request Distribution
-                </h2>
-                <p className="text-xs text-ink-muted mt-0.5">
-                  {hoveredBucket !== null && chartBuckets[hoveredBucket]
-                    ? `${chartBuckets[hoveredBucket].fullTime} · ${chartBuckets[hoveredBucket].avgLatency} ms · ${chartBuckets[hoveredBucket].count} req · $${chartBuckets[hoveredBucket].cost.toFixed(5)}`
-                    : "Chronological telemetry across captured traces"}
-                </p>
-              </div>
+        {/* Unified Asymmetric Telemetry + Triage Workbench (7 / 5 hairline split) */}
+        <div className="border border-line bg-surface grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
+          {/* Left 7 cols: Telemetry Chart + Feature Breakdown */}
+          <div className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+            <TelemetryChart
+              buckets={chartBuckets}
+              metric={chartMetric}
+              onMetricChange={setChartMetric}
+            />
 
-              <div className="flex items-center bg-canvas border border-line rounded-lg p-0.5 text-[11px]">
-                {(
-                  [
-                    { id: "latency", label: "Latency" },
-                    { id: "volume", label: "Volume" },
-                    { id: "cost", label: "Spend" },
-                    { id: "errors", label: "Errors" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setChartMetric(m.id)}
-                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                      chartMetric === m.id
-                        ? "bg-primary-bg text-primary-fg shadow-sm"
-                        : "text-ink-muted hover:text-ink"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {chartBuckets.length > 0 ? (
-              <div className="pt-4">
-                <div className="relative rounded-xl border border-line bg-canvas/60 overflow-hidden p-3">
-                  <div className="pointer-events-none absolute inset-0 dot-grid" />
-                  <svg
-                    key={chartMetric}
-                    viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                    className="w-full h-44 relative z-10 overflow-visible"
-                    onMouseLeave={() => setHoveredBucket(null)}
-                  >
-                    {/* Reference gridlines */}
-                    {[0.2, 0.5, 0.85].map((pct, i) => {
-                      const y = padY + (svgHeight - padY * 2) * pct;
-                      return (
-                        <line
-                          key={i}
-                          x1={padX}
-                          x2={svgWidth - padX}
-                          y1={y}
-                          y2={y}
-                          stroke="var(--border-subtle)"
-                          strokeDasharray="3 4"
-                          strokeWidth="1"
-                        />
-                      );
-                    })}
-
-                    {/* Subtle tinted wash beneath spline */}
-                    {chartSeries.areaPath && (
-                      <path
-                        d={chartSeries.areaPath}
-                        fill={`rgb(var(${chartSeries.strokeVar}) / 0.12)`}
-                      />
-                    )}
-
-                    {/* Animated spline stroke */}
-                    {chartSeries.linePath && (
-                      <path
-                        d={chartSeries.linePath}
-                        fill="none"
-                        stroke={`rgb(var(${chartSeries.strokeVar}))`}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        className="animate-draw-path"
-                      />
-                    )}
-
-                    {/* Vertical hover guide + interactive data nodes */}
-                    {hoveredBucket !== null &&
-                      chartSeries.points[hoveredBucket] && (
-                        <line
-                          x1={chartSeries.points[hoveredBucket].x}
-                          x2={chartSeries.points[hoveredBucket].x}
-                          y1={8}
-                          y2={svgHeight - 6}
-                          stroke="var(--border-strong)"
-                          strokeDasharray="2 3"
-                          strokeWidth="1.2"
-                        />
-                      )}
-
-                    {chartSeries.points.map((pt, idx) => {
-                      const isHovered = hoveredBucket === idx;
-                      const sliceW =
-                        chartSeries.points.length > 1
-                          ? (svgWidth - padX * 2) / (chartSeries.points.length - 1)
-                          : svgWidth;
-                      return (
-                        <g key={idx}>
-                          <rect
-                            x={pt.x - sliceW / 2}
-                            y={0}
-                            width={Math.max(24, sliceW)}
-                            height={svgHeight}
-                            fill="transparent"
-                            className="cursor-pointer"
-                            onMouseEnter={() => setHoveredBucket(idx)}
-                          />
-                          <circle
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={isHovered ? 5.5 : 3.2}
-                            fill={
-                              isHovered
-                                ? `rgb(var(${chartSeries.strokeVar}))`
-                                : "var(--bg-surface)"
-                            }
-                            stroke={`rgb(var(${chartSeries.strokeVar}))`}
-                            strokeWidth="2"
-                            className="transition-all duration-150 pointer-events-none"
-                          />
-                        </g>
-                      );
-                    })}
-                  </svg>
-
-                  {/* Scale labels + X timeline */}
-                  <div className="flex items-center justify-between text-[10px] font-mono text-ink-muted pt-1 border-t border-line/70">
-                    <span>{chartBuckets[0]?.label}</span>
-                    <span>
-                      Peak:{" "}
-                      <strong className="text-ink">
-                        {chartMetric === "cost"
-                          ? `$${(chartSeries.maxVal / 1000).toFixed(5)}`
-                          : `${chartSeries.maxVal} ${chartSeries.unit}`}
-                      </strong>
-                    </span>
-                    <span>{chartBuckets[chartBuckets.length - 1]?.label}</span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="h-44 flex items-center justify-center text-xs text-ink-muted">
-                No trace latency series available yet.
-              </div>
-            )}
-
-            {/* Feature Breakdown Strip */}
             {featureBreakdown.length > 0 && (
-              <div className="pt-4 mt-4 border-t border-line space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-ink-muted">
-                  <span className="inline-flex items-center space-x-1.5 font-medium text-ink-secondary">
-                    <Layers className="w-3.5 h-3.5 text-cobalt" />
+              <div className="pt-5 border-t border-line space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center space-x-1.5 font-medium text-ink">
+                    <Layers className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                     <span>Traffic &amp; Spend by Feature</span>
                   </span>
-                  <span className="font-mono">Click to filter traces</span>
+                  <span className="text-[11px] font-mono text-ink-muted">
+                    Select to inspect
+                  </span>
                 </div>
-                <div className="space-y-2">
+
+                <div className="space-y-2.5">
                   {featureBreakdown.map((feat, i) => (
                     <Link
                       key={feat.name}
                       href={`/traces?feature=${encodeURIComponent(feat.name)}`}
                       className="block group"
                     >
-                      <div className="flex items-center justify-between text-xs mb-1">
+                      <div className="flex items-center justify-between gap-2 text-xs mb-1">
                         <span className="font-mono text-ink group-hover:text-accent transition-colors truncate">
                           {feat.name}
                         </span>
@@ -673,10 +465,10 @@ export default function OverviewPage() {
                           {feat.count} req · {feat.avgLatency}ms · ${feat.totalCost.toFixed(4)}
                         </span>
                       </div>
-                      <div className="w-full h-1.5 rounded-full bg-subtle overflow-hidden">
+                      <div className="w-full h-1.5 bg-subtle overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${FEATURE_PALETTE[i % FEATURE_PALETTE.length]} transition-all duration-500`}
-                          style={{ width: `${Math.max(6, feat.sharePct)}%` }}
+                          className={`h-full ${FEATURE_PALETTE[i % FEATURE_PALETTE.length]}`}
+                          style={{ width: `${Math.max(5, feat.sharePct)}%` }}
                         />
                       </div>
                     </Link>
@@ -686,115 +478,137 @@ export default function OverviewPage() {
             )}
           </div>
 
-          {/* Alerts & Latest Regression Check (5 cols) */}
-          <div className="lg:col-span-5 space-y-4 animate-enter-3">
-            {/* Production Alerts */}
-            <div className="surface-card p-5 space-y-3.5">
+          {/* Right 5 cols: Production Alerts & Latest CI Comparison */}
+          <div className="lg:col-span-5 divide-y divide-line flex flex-col">
+            {/* Upper Band: Production Alerts */}
+            <div className="p-5 sm:p-6 space-y-3.5 flex-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center space-x-2">
                   <h2 className="text-sm font-semibold text-ink whitespace-nowrap">
                     Production Alerts
                   </h2>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle text-ink-secondary whitespace-nowrap shrink-0">
+                  <span className="text-[11px] font-mono px-1.5 py-0.5 bg-subtle border border-line text-ink-secondary whitespace-nowrap">
                     {openAlerts.length} open
                   </span>
                 </div>
+
                 <div className="flex items-center space-x-1.5 shrink-0">
-                  <div className="flex items-center bg-canvas border border-line rounded-md p-0.5 text-[10px] whitespace-nowrap">
+                  <div
+                    role="tablist"
+                    aria-label="Filter alerts by status"
+                    className="inline-flex items-center border border-line-control bg-canvas rounded p-0.5 text-[11px]"
+                  >
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={alertFilter === "open"}
                       onClick={() => setAlertFilter("open")}
-                      className={`px-2 py-0.5 rounded whitespace-nowrap ${
+                      className={`px-2 py-0.5 rounded-[3px] whitespace-nowrap transition-colors ${
                         alertFilter === "open"
-                          ? "bg-subtle text-ink font-medium"
-                          : "text-ink-muted"
+                          ? "bg-primary-bg text-primary-fg font-medium"
+                          : "text-ink-secondary hover:text-ink"
                       }`}
                     >
                       Open
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={alertFilter === "resolved"}
                       onClick={() => setAlertFilter("resolved")}
-                      className={`px-2 py-0.5 rounded whitespace-nowrap ${
+                      className={`px-2 py-0.5 rounded-[3px] whitespace-nowrap transition-colors ${
                         alertFilter === "resolved"
-                          ? "bg-subtle text-ink font-medium"
-                          : "text-ink-muted"
+                          ? "bg-primary-bg text-primary-fg font-medium"
+                          : "text-ink-secondary hover:text-ink"
                       }`}
                     >
                       Resolved ({resolvedAlerts.length})
                     </button>
                   </div>
+
                   <button
                     type="button"
                     onClick={handleRunDriftScan}
                     disabled={evaluatingDrift || filteredTraces.length === 0}
-                    className="btn-secondary px-2 py-1 text-[11px] inline-flex items-center space-x-1 whitespace-nowrap disabled:opacity-50"
+                    className="btn-secondary px-2.5 py-1 text-[11px] inline-flex items-center space-x-1 whitespace-nowrap disabled:opacity-50"
                     title="Run statistical health scan across recent traces"
                   >
                     <RefreshCw
                       className={`w-3 h-3 ${evaluatingDrift ? "animate-spin text-accent" : ""}`}
+                      aria-hidden="true"
                     />
-                    <span className="hidden sm:inline">Scan</span>
+                    <span>Scan</span>
                   </button>
                 </div>
               </div>
 
               {visibleAlerts.length > 0 ? (
-                <div className="space-y-2.5 max-h-60 overflow-y-auto pr-0.5">
-                  {visibleAlerts.slice(0, 3).map((alert) => (
-                    <div
-                      key={alert.id}
-                      className="p-3 rounded-lg border border-line bg-canvas text-xs space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-ink capitalize">
-                          {alert.metric_name.replace(/_/g, " ")}
-                        </span>
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                            alert.triage_status === "RESOLVED"
-                              ? "bg-sage/10 text-sage border-sage/25"
-                              : alert.severity === "CRITICAL"
-                              ? "bg-berry/10 text-berry border-berry/25"
-                              : "bg-ochre/10 text-ochre border-ochre/25"
-                          }`}
-                        >
-                          {alert.triage_status}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-ink-muted font-mono">
-                        Feature: {alert.feature_name} · p ={" "}
-                        {Number(alert.p_value).toFixed(4)}
-                      </p>
-                      <div className="flex items-center space-x-2 pt-0.5">
-                        {alert.triage_status !== "RESOLVED" && (
-                          <button
-                            onClick={() =>
-                              handleResolveAlert(alert.id, "RESOLVED")
-                            }
-                            disabled={updatingAlertId === alert.id}
-                            className="btn-secondary text-[11px] px-2.5 py-1 disabled:opacity-50"
+                <div className="divide-y divide-line border-t border-line max-h-60 overflow-y-auto">
+                  {visibleAlerts.slice(0, 4).map((alert) => {
+                    const isResolved = alert.triage_status === "RESOLVED";
+                    const isCritical = alert.severity === "CRITICAL";
+                    return (
+                      <div
+                        key={alert.id}
+                        className={`py-3 pl-3 border-l-2 space-y-2 text-xs ${
+                          isResolved
+                            ? "border-viridian"
+                            : isCritical
+                            ? "border-carmine"
+                            : "border-ochre"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-ink capitalize">
+                            {alert.metric_name.replace(/_/g, " ")}
+                          </span>
+                          <span
+                            className={`inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] border shrink-0 ${
+                              isResolved
+                                ? "bg-viridian/10 text-viridian border-viridian/30"
+                                : isCritical
+                                ? "bg-carmine/10 text-carmine border-carmine/30"
+                                : "bg-ochre/10 text-ochre border-ochre/30"
+                            }`}
                           >
-                            {updatingAlertId === alert.id
-                              ? "Saving..."
-                              : "Mark Resolved"}
-                          </button>
-                        )}
-                        <Link
-                          href={`/traces?feature=${encodeURIComponent(
-                            alert.feature_name
-                          )}`}
-                          className="text-[11px] text-accent hover:underline"
-                        >
-                          Inspect traces
-                        </Link>
+                            {isResolved ? (
+                              <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+                            ) : (
+                              <AlertTriangle className="w-2.5 h-2.5" aria-hidden="true" />
+                            )}
+                            <span>{alert.triage_status}</span>
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-ink-muted font-mono tabular-nums">
+                          Feature: {alert.feature_name} · p = {Number(alert.p_value).toFixed(4)}
+                        </p>
+
+                        <div className="flex items-center space-x-3">
+                          {!isResolved && (
+                            <button
+                              type="button"
+                              onClick={() => handleResolveAlert(alert.id, "RESOLVED")}
+                              disabled={updatingAlertId === alert.id}
+                              className="btn-secondary text-[11px] px-2.5 py-1 disabled:opacity-50"
+                            >
+                              {updatingAlertId === alert.id ? "Saving..." : "Mark Resolved"}
+                            </button>
+                          )}
+                          <Link
+                            href={`/traces?feature=${encodeURIComponent(alert.feature_name)}`}
+                            className="text-[11px] text-accent font-medium hover:underline"
+                          >
+                            Inspect traces
+                          </Link>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
-                <div className="p-4 rounded-lg border border-line bg-canvas flex items-center space-x-2.5 text-xs text-ink-muted">
-                  <ShieldCheck className="w-4 h-4 text-sage shrink-0" />
+                <div className="border-t border-line pt-4 flex items-center space-x-2.5 text-xs text-ink-secondary">
+                  <ShieldCheck className="w-4 h-4 text-viridian shrink-0" aria-hidden="true" />
                   <span>
                     {alertFilter === "open"
                       ? "All monitored metrics are within baseline thresholds."
@@ -804,44 +618,49 @@ export default function OverviewPage() {
               )}
             </div>
 
-            {/* Latest Regression Check */}
-            <div className="surface-card p-5 space-y-3">
+            {/* Lower Band: Latest CI Comparison */}
+            <div className="p-5 sm:p-6 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-ink">
                   Latest CI Comparison
                 </h2>
                 <Link
                   href="/evaluations?tab=regressions"
-                  className="text-xs text-ink-secondary hover:text-accent inline-flex items-center space-x-1 transition-colors"
+                  className="text-xs text-accent font-medium hover:underline inline-flex items-center space-x-1"
                 >
                   <span>Details</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </Link>
               </div>
 
               {latestReg ? (
-                <div className="p-3.5 rounded-lg border border-line bg-canvas text-xs space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-ink">
+                <div className="pt-2 border-t border-line text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-ink truncate">
                       {latestReg.trigger}
                     </span>
                     <span
-                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      className={`inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] border shrink-0 ${
                         latestReg.gate_decision === "BLOCK"
-                          ? "bg-berry/10 text-berry border-berry/25"
-                          : "bg-sage/10 text-sage border-sage/25"
+                          ? "bg-carmine/10 text-carmine border-carmine/30"
+                          : "bg-viridian/10 text-viridian border-viridian/30"
                       }`}
                     >
-                      {latestReg.gate_decision}
+                      {latestReg.gate_decision === "BLOCK" ? (
+                        <XCircle className="w-2.5 h-2.5" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+                      )}
+                      <span>{latestReg.gate_decision}</span>
                     </span>
                   </div>
-                  <p className="text-[11px] text-ink-muted line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
                     {latestReg.decision_reason || "Automated benchmark comparison"}
                   </p>
                 </div>
               ) : (
-                <div className="p-4 rounded-lg border border-line bg-canvas flex items-center space-x-2.5 text-xs text-ink-muted">
-                  <GitCompare className="w-4 h-4 shrink-0 text-cobalt" />
+                <div className="pt-2 border-t border-line flex items-center space-x-2 text-xs text-ink-muted">
+                  <GitCompare className="w-4 h-4 shrink-0 text-mineral" aria-hidden="true" />
                   <span>No CI regression runs recorded yet.</span>
                 </div>
               )}
@@ -849,16 +668,16 @@ export default function OverviewPage() {
           </div>
         </div>
 
-        {/* Recent Traces Table */}
-        <div className="surface-card overflow-hidden animate-enter-4">
-          <div className="px-5 py-4 border-b border-line flex items-center justify-between">
+        {/* Full-Width Open Recent Traces Ledger */}
+        <section aria-label="Recent traces ledger" className="border border-line bg-surface">
+          <div className="px-5 py-3.5 border-b border-line flex items-center justify-between">
             <h2 className="text-sm font-semibold text-ink">Recent Traces</h2>
             <Link
               href="/traces"
-              className="text-xs text-ink-secondary hover:text-accent inline-flex items-center space-x-1 transition-colors"
+              className="text-xs text-accent font-medium hover:underline inline-flex items-center space-x-1"
             >
               <span>View all</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           </div>
 
@@ -869,7 +688,7 @@ export default function OverviewPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-subtle/60 text-ink-muted border-b border-line">
+                <thead className="bg-subtle text-ink-secondary border-b border-line font-mono text-[10px] uppercase tracking-[0.06em]">
                   <tr>
                     <th className="py-2.5 px-3 sm:px-5 font-medium">Trace ID</th>
                     <th className="py-2.5 px-3 sm:px-4 font-medium">Feature</th>
@@ -882,19 +701,16 @@ export default function OverviewPage() {
                 </thead>
                 <tbody className="divide-y divide-line">
                   {filteredTraces.slice(0, 8).map((t) => (
-                    <tr
-                      key={t.id}
-                      className="hover:bg-subtle/40 transition-colors"
-                    >
+                    <tr key={t.id} className="hover:bg-subtle/45 transition-colors">
                       <td className="py-2.5 px-3 sm:px-5 font-mono">
                         <Link
                           href={`/traces?id=${t.id}`}
-                          className="text-ink hover:text-accent hover:underline transition-colors"
+                          className="text-ink hover:text-accent hover:underline"
                         >
                           {t.id.slice(0, 8)}...
                         </Link>
                       </td>
-                      <td className="py-2.5 px-3 sm:px-4 text-ink-secondary max-w-[120px] sm:max-w-none truncate">
+                      <td className="py-2.5 px-3 sm:px-4 text-ink-secondary max-w-[130px] sm:max-w-none truncate">
                         {t.feature_name}
                       </td>
                       <td className="hidden md:table-cell py-2.5 px-4 font-mono text-ink-secondary tabular-nums">
@@ -908,18 +724,18 @@ export default function OverviewPage() {
                       </td>
                       <td className="py-2.5 px-3 sm:px-4">
                         {t.status === "SUCCESS" ? (
-                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-sage/10 text-sage border border-sage/25">
-                            <CheckCircle2 className="w-2.5 h-2.5" />
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-viridian/10 text-viridian border border-viridian/30">
+                            <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>OK</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-berry/10 text-berry border border-berry/25">
-                            <XCircle className="w-2.5 h-2.5" />
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-carmine/10 text-carmine border border-carmine/30">
+                            <XCircle className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>{t.status}</span>
                           </span>
                         )}
                       </td>
-                      <td className="hidden sm:table-cell py-2.5 px-5 text-right text-ink-muted tabular-nums">
+                      <td className="hidden sm:table-cell py-2.5 px-5 text-right font-mono text-ink-muted tabular-nums">
                         {new Date(t.created_at).toLocaleTimeString([], {
                           hour: "2-digit",
                           minute: "2-digit",
@@ -931,7 +747,7 @@ export default function OverviewPage() {
               </table>
             </div>
           )}
-        </div>
+        </section>
       </main>
     </>
   );

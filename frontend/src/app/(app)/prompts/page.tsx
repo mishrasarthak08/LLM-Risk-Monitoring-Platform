@@ -1,11 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
 import { useToast } from "@/components/providers/ToastContext";
-import { api } from "@/lib/api";
+import { Modal } from "@/components/ui/Modal";
+import {
+  api,
+  getErrorMessage,
+  PromptDiffResponse,
+  PromptRecord,
+  PromptVersionRecord,
+} from "@/lib/api";
 import {
   ArrowRight,
   Braces,
@@ -15,7 +22,6 @@ import {
   History,
   Plus,
   Send,
-  X,
 } from "lucide-react";
 
 function extractVariables(template: string): string[] {
@@ -28,10 +34,10 @@ function extractVariables(template: string): string[] {
 export default function PromptsPage() {
   const { activeProject } = useProject();
   const { toast } = useToast();
-  const [prompts, setPrompts] = useState<any[]>([]);
-  const [selectedPrompt, setSelectedPrompt] = useState<any | null>(null);
+  const [prompts, setPrompts] = useState<PromptRecord[]>([]);
+  const [selectedPrompt, setSelectedPrompt] = useState<PromptRecord | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<string>("");
-  const [diffResult, setDiffResult] = useState<any | null>(null);
+  const [diffResult, setDiffResult] = useState<PromptDiffResponse | null>(null);
   const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
   const [versionA, setVersionA] = useState<string>("");
   const [versionB, setVersionB] = useState<string>("");
@@ -49,11 +55,18 @@ export default function PromptsPage() {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  const promptNameId = useId();
+  const promptDescId = useId();
+  const verTemplateId = useId();
+  const verLabelId = useId();
+  const verSummaryId = useId();
+  const verPublishId = useId();
+
   const loadPromptDetail = useCallback(async (promptId: string) => {
     const detail = await api.getPromptDetail(promptId);
     setSelectedPrompt(detail);
     const vers = detail.versions || [];
-    const pub = vers.find((v: any) => v.is_published) || vers[0];
+    const pub = vers.find((v: PromptVersionRecord) => v.is_published) || vers[0];
     setSelectedVersionId(pub ? pub.id : "");
 
     if (vers.length >= 2) {
@@ -136,10 +149,10 @@ export default function PromptsPage() {
       setPrompts(list);
       await loadPromptDetail(created.id);
       toast({ title: `Prompt "${created.name}" created`, tone: "success" });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Failed to create prompt",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
@@ -168,10 +181,10 @@ export default function PromptsPage() {
           : "Draft prompt version saved",
         tone: "success",
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Failed to save version",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
@@ -185,10 +198,10 @@ export default function PromptsPage() {
       await api.publishPromptVersion(selectedPrompt.id, versionId);
       await loadPromptDetail(selectedPrompt.id);
       toast({ title: "Production prompt version updated", tone: "success" });
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Failed to promote version",
-        description: err.message,
+        description: getErrorMessage(err),
         tone: "error",
       });
     }
@@ -197,19 +210,25 @@ export default function PromptsPage() {
   const inspectedVersion = useMemo(() => {
     const vers = selectedPrompt?.versions || [];
     return (
-      vers.find((v: any) => v.id === selectedVersionId) ||
-      vers.find((v: any) => v.is_published) ||
+      vers.find((v: PromptVersionRecord) => v.id === selectedVersionId) ||
+      vers.find((v: PromptVersionRecord) => v.is_published) ||
       vers[0] ||
       null
     );
   }, [selectedPrompt, selectedVersionId]);
 
   const versionAObj = useMemo(
-    () => selectedPrompt?.versions?.find((v: any) => v.id === versionA) || null,
+    () =>
+      selectedPrompt?.versions?.find(
+        (v: PromptVersionRecord) => v.id === versionA
+      ) || null,
     [selectedPrompt, versionA]
   );
   const versionBObj = useMemo(
-    () => selectedPrompt?.versions?.find((v: any) => v.id === versionB) || null,
+    () =>
+      selectedPrompt?.versions?.find(
+        (v: PromptVersionRecord) => v.id === versionB
+      ) || null,
     [selectedPrompt, versionB]
   );
 
@@ -218,7 +237,7 @@ export default function PromptsPage() {
     [inspectedVersion]
   );
 
-  const openVersionEditor = (baseVersion?: any) => {
+  const openVersionEditor = (baseVersion?: PromptVersionRecord | null) => {
     const source = baseVersion || inspectedVersion;
     setNewTemplate(source?.prompt_template || "");
     setNewSummary("");
@@ -234,15 +253,15 @@ export default function PromptsPage() {
         subtitle="Manage prompt templates, version history, and production rollouts"
       />
 
-      <main className="p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-5">
-        {/* Top Bar: Prompt Selector + Actions */}
-        <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-3 animate-enter">
-          <div className="flex items-center space-x-2.5 flex-wrap">
+      <main className="p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
+        {/* Control Strip */}
+        <div className="border border-line bg-surface p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <select
               value={selectedPrompt?.id || ""}
               onChange={(e) => loadPromptDetail(e.target.value)}
               disabled={prompts.length === 0}
-              className="input-field px-3 py-1.5 text-xs min-w-[240px]"
+              className="input-field px-3 py-1.5 text-xs w-full sm:w-auto sm:min-w-[240px] max-w-full"
               aria-label="Select prompt"
             >
               {prompts.length === 0 ? (
@@ -261,9 +280,9 @@ export default function PromptsPage() {
                 href="/evaluations?tab=regressions"
                 className="btn-secondary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
               >
-                <GitCompare className="w-3.5 h-3.5 text-cobalt" />
+                <GitCompare className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                 <span>Test in Evaluations</span>
-                <ArrowRight className="w-3 h-3 text-ink-muted" />
+                <ArrowRight className="w-3 h-3 text-ink-muted" aria-hidden="true" />
               </Link>
             )}
           </div>
@@ -271,18 +290,20 @@ export default function PromptsPage() {
           <div className="flex items-center space-x-2">
             {selectedPrompt && (
               <button
+                type="button"
                 onClick={() => openVersionEditor()}
                 className="btn-secondary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>New Version</span>
               </button>
             )}
             <button
+              type="button"
               onClick={() => setShowNewPrompt(true)}
               className="btn-primary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>New Prompt</span>
             </button>
           </div>
@@ -290,26 +311,27 @@ export default function PromptsPage() {
 
         {/* Empty State */}
         {!loading && !selectedPrompt ? (
-          <div className="surface-card p-12 text-center space-y-3 animate-enter-1">
-            <FileCode2 className="w-8 h-8 text-accent mx-auto" />
+          <div className="border border-line bg-surface p-12 text-center space-y-3">
+            <FileCode2 className="w-8 h-8 text-accent mx-auto" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-ink">No prompts created yet</h2>
             <p className="text-xs text-ink-secondary max-w-md mx-auto">
               Create your first prompt to version templates, compare diffs, and run regression tests against golden datasets.
             </p>
             <button
+              type="button"
               onClick={() => setShowNewPrompt(true)}
               className="btn-primary px-4 py-2 text-xs inline-flex items-center space-x-1.5 mt-2"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Create First Prompt</span>
             </button>
           </div>
         ) : (
           selectedPrompt && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left: Interactive Version History */}
-              <div className="lg:col-span-5 surface-card p-5 space-y-4 animate-enter-1">
-                <div>
+            <div className="border border-line bg-surface grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
+              {/* Left 4 cols: Prompt Overview & Interactive Version List */}
+              <div className="lg:col-span-4 flex flex-col">
+                <div className="p-5 border-b border-line">
                   <h2 className="text-sm font-semibold text-ink">
                     {selectedPrompt.name}
                   </h2>
@@ -318,99 +340,94 @@ export default function PromptsPage() {
                   </p>
                 </div>
 
-                <div className="pt-3 border-t border-line space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-ink-secondary font-medium">
-                    <span className="flex items-center space-x-1.5">
-                      <History className="w-3.5 h-3.5 text-cobalt" />
-                      <span>Version History</span>
-                    </span>
-                    <span className="font-mono text-[11px] text-ink-muted">
-                      {selectedPrompt.versions?.length || 0} versions
-                    </span>
-                  </div>
+                <div className="px-4 py-2.5 bg-subtle border-b border-line flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em] text-ink-secondary">
+                  <span className="flex items-center space-x-1.5">
+                    <History className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
+                    <span>Version History</span>
+                  </span>
+                  <span className="text-ink-muted">
+                    {selectedPrompt.versions?.length || 0} versions
+                  </span>
+                </div>
 
-                  {!selectedPrompt.versions || selectedPrompt.versions.length === 0 ? (
-                    <div className="p-4 rounded-lg border border-line bg-canvas text-xs text-ink-muted text-center">
-                      No versions yet. Click &quot;New Version&quot; to write your template.
-                    </div>
-                  ) : (
-                    <div className="space-y-2 max-h-[540px] overflow-y-auto pr-0.5">
-                      {selectedPrompt.versions.map((ver: any) => {
-                        const isInspecting = inspectedVersion?.id === ver.id;
-                        return (
-                          <div
-                            key={ver.id}
-                            role="button"
-                            tabIndex={0}
+                {!selectedPrompt.versions || selectedPrompt.versions.length === 0 ? (
+                  <div className="p-6 text-xs text-ink-muted text-center">
+                    No versions yet. Click &quot;New Version&quot; to write your template.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-line max-h-[600px] overflow-y-auto">
+                    {selectedPrompt.versions.map((ver: PromptVersionRecord) => {
+                      const isInspecting = inspectedVersion?.id === ver.id;
+                      return (
+                        <li
+                          key={ver.id}
+                          className={`border-l-2 transition-colors ${
+                            isInspecting
+                              ? "border-accent bg-subtle"
+                              : "border-transparent hover:bg-subtle/45"
+                          }`}
+                        >
+                          {/* Sibling Button 1: Select version cleanly without nested buttons */}
+                          <button
+                            type="button"
+                            aria-pressed={isInspecting}
                             onClick={() => setSelectedVersionId(ver.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                setSelectedVersionId(ver.id);
-                              }
-                            }}
-                            className={`relative p-3.5 rounded-xl border text-xs transition-all cursor-pointer ${
-                              isInspecting
-                                ? "border-line-strong bg-subtle shadow-sm"
-                                : "border-line bg-canvas hover:bg-subtle/40"
-                            }`}
+                            className="w-full text-left px-4 pt-3.5 pb-2 block"
                           >
-                            {isInspecting && (
-                              <span className="absolute left-0 top-2.5 bottom-2.5 w-[2.5px] rounded-r-full bg-accent" />
-                            )}
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center space-x-2">
-                                <span className="font-mono font-semibold text-ink">
+                                <span className="font-mono font-semibold text-xs text-ink">
                                   {ver.version_label}
                                 </span>
                                 {ver.is_published && (
-                                  <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-sage/10 text-sage border border-sage/25">
-                                    <CheckCircle2 className="w-2.5 h-2.5" />
+                                  <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-viridian/10 text-viridian border border-viridian/30">
+                                    <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
                                     <span>Published</span>
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[10px] text-ink-muted font-mono">
+                              <span className="text-[11px] text-ink-muted font-mono tabular-nums">
                                 {new Date(ver.created_at).toLocaleDateString()}
                               </span>
                             </div>
 
-                            <p className="text-[11px] text-ink-secondary mt-1.5 leading-relaxed">
+                            <p className="text-xs text-ink-secondary mt-1.5 leading-relaxed">
                               {ver.change_summary}
                             </p>
+                          </button>
 
-                            <div className="mt-2.5 pt-2 border-t border-line flex items-center justify-between text-[10px] text-ink-muted font-mono">
-                              <span>{(ver.content_hash || "").slice(0, 10)}</span>
-                              {!ver.is_published && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handlePublishVersion(ver.id);
-                                  }}
-                                  className="text-[11px] font-sans font-medium text-accent hover:underline"
-                                >
-                                  Promote to Production
-                                </button>
-                              )}
-                            </div>
+                          {/* Sibling Footer Row: Hash + Promote Button */}
+                          <div className="px-4 pb-3 pt-1 flex items-center justify-between text-[11px] text-ink-muted font-mono">
+                            <span>{(ver.content_hash || "").slice(0, 10)}</span>
+                            {!ver.is_published && (
+                              <button
+                                type="button"
+                                onClick={() => handlePublishVersion(ver.id)}
+                                className="font-sans text-xs font-medium text-accent hover:underline"
+                              >
+                                Promote to Production
+                              </button>
+                            )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
 
-              {/* Right: Inspected Template + Variable Chips + Interactive Diff */}
-              <div className="lg:col-span-7 space-y-5 animate-enter-2">
-                <div className="surface-card p-5 space-y-3.5">
+              {/* Right 8 cols: Inspected Template & Unified/Split Diff */}
+              <div className="lg:col-span-8 divide-y divide-line">
+                <div className="p-5 sm:p-6 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center space-x-2">
-                      <h3 className="text-xs font-semibold text-ink">
-                        {inspectedVersion?.is_published ? "Production Template" : "Draft Template"}
+                      <h3 className="text-xs font-semibold text-ink uppercase tracking-[0.04em] font-mono">
+                        {inspectedVersion?.is_published
+                          ? "Production Template"
+                          : "Draft Template"}
                       </h3>
                       {inspectedVersion && (
-                        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-subtle border border-line text-ink">
+                        <span className="font-mono text-xs px-2 py-0.5 bg-subtle border border-line text-ink rounded-[2px]">
                           {inspectedVersion.version_label}
                         </span>
                       )}
@@ -418,74 +435,87 @@ export default function PromptsPage() {
                     <div className="flex items-center space-x-3">
                       {inspectedVersion && !inspectedVersion.is_published && (
                         <button
+                          type="button"
                           onClick={() => handlePublishVersion(inspectedVersion.id)}
-                          className="text-xs font-medium text-sage hover:underline"
+                          className="text-xs font-medium text-viridian hover:underline"
                         >
                           Promote to Production
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={() => openVersionEditor(inspectedVersion)}
-                        className="text-xs text-ink-secondary hover:text-ink underline"
+                        className="text-xs font-medium text-accent hover:underline"
                       >
                         Edit as new version
                       </button>
                     </div>
                   </div>
 
-                  <pre className="bg-code border border-line rounded-xl p-4 text-xs text-ink font-mono whitespace-pre-wrap leading-relaxed overflow-x-auto max-h-[280px]">
+                  <pre className="bg-code border border-line p-4 text-xs text-ink font-mono whitespace-pre-wrap leading-relaxed overflow-x-auto max-h-[280px]">
                     {inspectedVersion?.prompt_template || "No prompt template saved yet."}
                   </pre>
 
-                  {/* Template Variable Pills */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-                    <span className="inline-flex items-center space-x-1 text-ink-muted">
-                      <Braces className="w-3 h-3 text-cobalt" />
+                  {/* Template Variables */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                    <span className="inline-flex items-center space-x-1 text-ink-secondary">
+                      <Braces className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                       <span>Variables:</span>
                     </span>
                     {detectedVars.length > 0 ? (
                       detectedVars.map((v) => (
                         <span
                           key={v}
-                          className="font-mono px-2 py-0.5 rounded bg-cobalt/10 text-cobalt border border-cobalt/25"
+                          className="font-mono text-[11px] px-2 py-0.5 rounded-[2px] bg-mineral/10 text-mineral border border-mineral/30"
                         >
                           {`{{${v}}}`}
                         </span>
                       ))
                     ) : (
-                      <span className="text-ink-muted">None detected (static system prompt)</span>
+                      <span className="text-ink-muted">
+                        None detected (static system prompt)
+                      </span>
                     )}
                   </div>
                 </div>
 
-                {/* Diff Viewer */}
-                {selectedPrompt.versions?.length >= 2 && (
-                  <div className="surface-card p-5 space-y-3.5">
+                {/* Diff Workbench */}
+                {(selectedPrompt.versions?.length ?? 0) >= 2 && selectedPrompt.versions && (
+                  <div className="p-5 sm:p-6 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center space-x-3">
                         <div className="flex items-center space-x-2 text-xs font-semibold text-ink">
-                          <GitCompare className="w-3.5 h-3.5 text-accent" />
+                          <GitCompare className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
                           <span>Compare Versions</span>
                         </div>
-                        <div className="flex items-center bg-canvas border border-line rounded-md p-0.5 text-[11px]">
+
+                        <div
+                          role="tablist"
+                          aria-label="Diff view layout"
+                          className="inline-flex items-center bg-canvas border border-line-control rounded p-0.5 text-[11px]"
+                        >
                           <button
                             type="button"
+                            role="tab"
+                            aria-selected={diffMode === "unified"}
                             onClick={() => setDiffMode("unified")}
-                            className={`px-2 py-0.5 rounded ${
+                            className={`px-2 py-0.5 rounded-[3px] transition-colors ${
                               diffMode === "unified"
-                                ? "bg-subtle text-ink font-medium"
-                                : "text-ink-muted hover:text-ink"
+                                ? "bg-primary-bg text-primary-fg font-medium"
+                                : "text-ink-secondary hover:text-ink"
                             }`}
                           >
                             Unified
                           </button>
                           <button
                             type="button"
+                            role="tab"
+                            aria-selected={diffMode === "split"}
                             onClick={() => setDiffMode("split")}
-                            className={`px-2 py-0.5 rounded ${
+                            className={`px-2 py-0.5 rounded-[3px] transition-colors ${
                               diffMode === "split"
-                                ? "bg-subtle text-ink font-medium"
-                                : "text-ink-muted hover:text-ink"
+                                ? "bg-primary-bg text-primary-fg font-medium"
+                                : "text-ink-secondary hover:text-ink"
                             }`}
                           >
                             Split
@@ -500,20 +530,22 @@ export default function PromptsPage() {
                           className="input-field px-2 py-1 text-[11px]"
                           aria-label="Baseline version"
                         >
-                          {selectedPrompt.versions.map((v: any) => (
+                          {selectedPrompt.versions.map((v: PromptVersionRecord) => (
                             <option key={v.id} value={v.id}>
                               {v.version_label}
                             </option>
                           ))}
                         </select>
-                        <span className="text-ink-muted">&rarr;</span>
+                        <span className="text-ink-muted" aria-hidden="true">
+                          &rarr;
+                        </span>
                         <select
                           value={versionB}
                           onChange={(e) => handleCompare(versionA, e.target.value)}
                           className="input-field px-2 py-1 text-[11px]"
                           aria-label="Candidate version"
                         >
-                          {selectedPrompt.versions.map((v: any) => (
+                          {selectedPrompt.versions.map((v: PromptVersionRecord) => (
                             <option key={v.id} value={v.id}>
                               {v.version_label}
                             </option>
@@ -523,7 +555,7 @@ export default function PromptsPage() {
                     </div>
 
                     {diffMode === "unified" ? (
-                      <div className="bg-code border border-line rounded-xl p-3 font-mono text-xs overflow-x-auto max-h-[320px] space-y-0.5">
+                      <div className="bg-code border border-line font-mono text-xs overflow-x-auto max-h-[340px] py-1">
                         {diffResult?.diff_text ? (
                           diffResult.diff_text.split("\n").map((line: string, i: number) => {
                             const isAdd = line.startsWith("+") && !line.startsWith("+++");
@@ -535,17 +567,17 @@ export default function PromptsPage() {
                             return (
                               <div
                                 key={i}
-                                className={`flex items-start space-x-3 px-2 py-0.5 rounded text-[11px] ${
+                                className={`flex items-start space-x-3 px-3 py-1 text-[11px] leading-relaxed ${
                                   isAdd
-                                    ? "bg-sage/10 text-sage"
+                                    ? "bg-viridian/10 text-viridian border-l-2 border-viridian"
                                     : isDel
-                                    ? "bg-berry/10 text-berry"
+                                    ? "bg-carmine/10 text-carmine border-l-2 border-carmine"
                                     : isMeta
-                                    ? "text-ink-muted font-medium"
+                                    ? "text-ink-muted font-medium bg-subtle/40 border-y border-line/50"
                                     : "text-ink-secondary"
                                 }`}
                               >
-                                <span className="select-none opacity-45 w-5 text-right shrink-0">
+                                <span className="select-none text-ink-muted w-6 text-right shrink-0 tabular-nums">
                                   {i + 1}
                                 </span>
                                 <span className="whitespace-pre-wrap">{line || " "}</span>
@@ -553,26 +585,26 @@ export default function PromptsPage() {
                             );
                           })
                         ) : (
-                          <div className="text-ink-muted py-3 text-center">
+                          <div className="text-ink-muted py-6 text-center">
                             Select two distinct versions to view differences.
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] font-mono">
-                        <div className="bg-code border border-line rounded-xl p-3 space-y-1.5 overflow-x-auto max-h-[320px]">
-                          <div className="text-[10px] uppercase text-berry pb-1 border-b border-line">
+                      <div className="border border-line bg-code grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line text-[11px] font-mono">
+                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[340px]">
+                          <div className="text-[10px] uppercase tracking-[0.06em] text-carmine pb-1.5 border-b border-line font-semibold">
                             Baseline · {versionAObj?.version_label}
                           </div>
-                          <pre className="whitespace-pre-wrap text-ink-secondary leading-relaxed">
+                          <pre className="whitespace-pre-wrap text-ink leading-relaxed">
                             {versionAObj?.prompt_template || "—"}
                           </pre>
                         </div>
-                        <div className="bg-code border border-line rounded-xl p-3 space-y-1.5 overflow-x-auto max-h-[320px]">
-                          <div className="text-[10px] uppercase text-sage pb-1 border-b border-line">
+                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[340px]">
+                          <div className="text-[10px] uppercase tracking-[0.06em] text-viridian pb-1.5 border-b border-line font-semibold">
                             Candidate · {versionBObj?.version_label}
                           </div>
-                          <pre className="whitespace-pre-wrap text-ink-secondary leading-relaxed">
+                          <pre className="whitespace-pre-wrap text-ink leading-relaxed">
                             {versionBObj?.prompt_template || "—"}
                           </pre>
                         </div>
@@ -586,155 +618,159 @@ export default function PromptsPage() {
         )}
 
         {/* Modal: New Prompt */}
-        {showNewPrompt && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-panel">
-            <div className="animate-modal surface-card p-6 max-w-md w-full space-y-4 shadow-2xl border-line-strong">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-ink">Create Prompt</h3>
-                <button
-                  onClick={() => setShowNewPrompt(false)}
-                  className="text-ink-muted hover:text-ink"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <form onSubmit={handleCreatePrompt} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1">
-                    Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newPromptName}
-                    onChange={(e) => setNewPromptName(e.target.value)}
-                    placeholder="Customer Support Copilot"
-                    className="input-field w-full px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1">
-                    Description
-                  </label>
-                  <input
-                    type="text"
-                    value={newPromptDesc}
-                    onChange={(e) => setNewPromptDesc(e.target.value)}
-                    placeholder="System instruction for ticket triage"
-                    className="input-field w-full px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPrompt(false)}
-                    className="btn-secondary px-3 py-1.5 text-xs"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="btn-primary px-4 py-1.5 text-xs"
-                  >
-                    {saving ? "Creating..." : "Create"}
-                  </button>
-                </div>
-              </form>
+        <Modal
+          open={showNewPrompt}
+          onClose={() => setShowNewPrompt(false)}
+          title="Create Prompt"
+          size="md"
+        >
+          <form onSubmit={handleCreatePrompt} className="space-y-3.5">
+            <div>
+              <label
+                htmlFor={promptNameId}
+                className="block text-xs font-medium text-ink-secondary mb-1"
+              >
+                Name
+              </label>
+              <input
+                id={promptNameId}
+                type="text"
+                required
+                value={newPromptName}
+                onChange={(e) => setNewPromptName(e.target.value)}
+                placeholder="Customer Support Copilot"
+                className="input-field w-full px-3 py-2 text-xs"
+              />
             </div>
-          </div>
-        )}
+            <div>
+              <label
+                htmlFor={promptDescId}
+                className="block text-xs font-medium text-ink-secondary mb-1"
+              >
+                Description
+              </label>
+              <input
+                id={promptDescId}
+                type="text"
+                value={newPromptDesc}
+                onChange={(e) => setNewPromptDesc(e.target.value)}
+                placeholder="System instruction for ticket triage"
+                className="input-field w-full px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewPrompt(false)}
+                className="btn-secondary px-3 py-1.5 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="btn-primary px-4 py-1.5 text-xs"
+              >
+                {saving ? "Creating..." : "Create"}
+              </button>
+            </div>
+          </form>
+        </Modal>
 
         {/* Modal: New Version */}
-        {showNewVersion && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-panel">
-            <div className="animate-modal surface-card p-6 max-w-2xl w-full space-y-4 shadow-2xl border-line-strong">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-ink">
-                  New Version — {selectedPrompt?.name}
-                </h3>
-                <button
-                  onClick={() => setShowNewVersion(false)}
-                  className="text-ink-muted hover:text-ink"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateVersion} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-medium text-ink-secondary mb-1">
-                    Prompt Template
-                  </label>
-                  <textarea
-                    rows={8}
-                    required
-                    value={newTemplate}
-                    onChange={(e) => setNewTemplate(e.target.value)}
-                    placeholder="Enter system or user prompt template..."
-                    className="input-field w-full p-3 text-xs font-mono leading-relaxed"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-ink-secondary mb-1">
-                      Version Label (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={newLabel}
-                      onChange={(e) => setNewLabel(e.target.value)}
-                      placeholder="e.g. v2.1.0"
-                      className="input-field w-full px-3 py-2 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-ink-secondary mb-1">
-                      Change Summary
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newSummary}
-                      onChange={(e) => setNewSummary(e.target.value)}
-                      placeholder="Tighten output formatting rules"
-                      className="input-field w-full px-3 py-2 text-xs"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center space-x-2 text-xs text-ink-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={publishNow}
-                    onChange={(e) => setPublishNow(e.target.checked)}
-                    className="rounded border-line"
-                  />
-                  <span>Publish as active production version immediately</span>
-                </label>
-
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewVersion(false)}
-                    className="btn-secondary px-3 py-1.5 text-xs"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="btn-primary px-4 py-1.5 text-xs inline-flex items-center space-x-1.5"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>{saving ? "Saving..." : "Save Version"}</span>
-                  </button>
-                </div>
-              </form>
+        <Modal
+          open={showNewVersion}
+          onClose={() => setShowNewVersion(false)}
+          title={`New Version — ${selectedPrompt?.name || "Prompt"}`}
+          size="2xl"
+        >
+          <form onSubmit={handleCreateVersion} className="space-y-3.5">
+            <div>
+              <label
+                htmlFor={verTemplateId}
+                className="block text-xs font-medium text-ink-secondary mb-1"
+              >
+                Prompt Template
+              </label>
+              <textarea
+                id={verTemplateId}
+                rows={8}
+                required
+                value={newTemplate}
+                onChange={(e) => setNewTemplate(e.target.value)}
+                placeholder="Enter system or user prompt template..."
+                className="input-field w-full p-3 text-xs font-mono leading-relaxed"
+              />
             </div>
-          </div>
-        )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor={verLabelId}
+                  className="block text-xs font-medium text-ink-secondary mb-1"
+                >
+                  Version Label (optional)
+                </label>
+                <input
+                  id={verLabelId}
+                  type="text"
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  placeholder="e.g. v2.1.0"
+                  className="input-field w-full px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={verSummaryId}
+                  className="block text-xs font-medium text-ink-secondary mb-1"
+                >
+                  Change Summary
+                </label>
+                <input
+                  id={verSummaryId}
+                  type="text"
+                  required
+                  value={newSummary}
+                  onChange={(e) => setNewSummary(e.target.value)}
+                  placeholder="Tighten output formatting rules"
+                  className="input-field w-full px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-2 text-xs text-ink-secondary">
+              <input
+                id={verPublishId}
+                type="checkbox"
+                checked={publishNow}
+                onChange={(e) => setPublishNow(e.target.checked)}
+                className="border-line-control"
+              />
+              <label htmlFor={verPublishId} className="cursor-pointer">
+                Publish as active production version immediately
+              </label>
+            </div>
+
+            <div className="flex justify-end space-x-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewVersion(false)}
+                className="btn-secondary px-3 py-1.5 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="btn-primary px-4 py-1.5 text-xs inline-flex items-center space-x-1.5"
+              >
+                <Send className="w-3 h-3" aria-hidden="true" />
+                <span>{saving ? "Saving..." : "Save Version"}</span>
+              </button>
+            </div>
+          </form>
+        </Modal>
       </main>
     </>
   );
