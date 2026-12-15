@@ -14,6 +14,7 @@ from backend.app.statistics.drift_detectors import (
     kolmogorov_smirnov_shift,
     two_proportion_z_shift
 )
+from backend.app.core.redactor import redact_string
 from backend.app.services.audit_service import record_audit_event
 
 
@@ -123,9 +124,10 @@ def update_drift_triage(
     if not event:
         raise ValueError("Drift event not found.")
 
+    clean_notes = redact_string(notes) if notes else ""
     old_status = event.triage_status
     event.triage_status = new_status
-    event.resolution_notes = notes
+    event.resolution_notes = clean_notes
     event.acknowledged_by = author_email
     if new_status in ("RESOLVED", "CONFIRMED_ISSUE", "BENIGN_SHIFT", "FALSE_POSITIVE"):
         event.resolved_at = datetime.datetime.now(datetime.timezone.utc)
@@ -136,12 +138,9 @@ def update_drift_triage(
         author_email=author_email,
         previous_status=old_status,
         new_status=new_status,
-        notes=notes
+        notes=clean_notes,
     )
     db.add(log)
-    db.commit()
-    db.refresh(event)
-
     record_audit_event(
         db=db,
         project_id=project_id,
@@ -152,9 +151,11 @@ def update_drift_triage(
             "metric_name": event.metric_name,
             "previous_status": old_status,
             "new_status": new_status,
-            "notes": notes
-        }
+            "notes": clean_notes,
+        },
+        commit=False,
     )
-
+    db.commit()
+    db.refresh(event)
     return event
 

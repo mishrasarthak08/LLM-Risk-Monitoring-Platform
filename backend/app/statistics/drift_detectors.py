@@ -32,8 +32,9 @@ def population_stability_index(
             "warning": f"Insufficient sample size (cur={len(cur_arr)}, ref={len(ref_arr)}, min={min_sample_size})."
         }
 
-    # Add minute jitter to reference to avoid duplicate bin edges on low-variance distributions
-    ref_jitter = ref_arr + np.random.uniform(-1e-6, 1e-6, size=ref_arr.shape)
+    # Add deterministic minute jitter to avoid duplicate bin edges on low-variance distributions
+    rng = np.random.default_rng(seed=42)
+    ref_jitter = ref_arr + rng.uniform(-1e-6, 1e-6, size=ref_arr.shape)
     bin_edges = np.quantile(ref_jitter, np.linspace(0, 1, bins + 1))
     bin_edges[0] = -np.inf
     bin_edges[-1] = np.inf

@@ -3,7 +3,7 @@ VERITAS AI — Drift, Calibration, and Audit Schemas
 """
 import uuid
 import datetime
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -31,17 +31,21 @@ class DriftEventOut(BaseModel):
 
 
 class DriftTriageUpdateRequest(BaseModel):
-    new_status: str  # OPEN, INVESTIGATING, CONFIRMED_ISSUE, BENIGN_SHIFT, FALSE_POSITIVE, RESOLVED
-    notes: str
+    model_config = ConfigDict(extra="forbid")
+
+    new_status: Literal["OPEN", "INVESTIGATING", "CONFIRMED_ISSUE", "BENIGN_SHIFT", "FALSE_POSITIVE", "RESOLVED"]
+    notes: str = Field(..., min_length=1, max_length=4000)
 
 
 # CALIBRATION
 class HumanAnnotationCreate(BaseModel):
-    dimension: str
-    human_score: float
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: str = Field(..., min_length=1, max_length=100)
+    human_score: float = Field(..., ge=0.0, le=10.0)
     trace_id: Optional[uuid.UUID] = None
     dataset_case_id: Optional[uuid.UUID] = None
-    notes: Optional[str] = None
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class CalibrationDimensionScoreOut(BaseModel):

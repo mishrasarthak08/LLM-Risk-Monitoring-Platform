@@ -114,15 +114,24 @@ def test_revoked_api_key_cannot_ingest_traces(setup_two_isolated_tenants):
     )
     assert del_res.status_code == 200
 
-    # Ingestion attempt using revoked key must be rejected (falls back or refuses)
-    # The key record is_active == False, so deps.py will not authenticate it
+    # Ingestion attempt using revoked key must fail closed with 401
     ingest_res = client.post(
         "/api/v1/traces/ingest",
         json={"feature_name": "test_after_revoke", "latency_ms": 100, "status": "SUCCESS"},
-        headers={"X-API-Key": t_a["key"]}
+        headers={"X-API-Key": t_a["key"]},
     )
-    # Since revoked, it won't resolve Tenant A's project via API key
-    # It either falls back to default demo or fails, but cannot attribute to Project A
-    if ingest_res.status_code == 200:
-        trace_data = ingest_res.json()
-        assert trace_data["project_id"] != str(t_a["proj"].id)
+    assert ingest_res.status_code == 401
+
+
+def test_cross_tenant_project_header_spoof_rejected(setup_two_isolated_tenants):
+    t_a = setup_two_isolated_tenants["tenant_a"]
+    t_b = setup_two_isolated_tenants["tenant_b"]
+
+    res = client.get(
+        "/api/v1/traces",
+        headers={
+            "Authorization": f"Bearer {t_b['token']}",
+            "X-Project-ID": str(t_a["proj"].id),
+        },
+    )
+    assert res.status_code == 404

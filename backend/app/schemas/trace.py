@@ -3,36 +3,40 @@ VERITAS AI — Trace and Span Schemas
 """
 import uuid
 import datetime
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
 class SpanIngest(BaseModel):
-    name: str
-    span_type: str = "llm_call"
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=120)
+    span_type: str = Field(default="llm_call", min_length=1, max_length=50)
     parent_span_id: Optional[uuid.UUID] = None
     input_data: Optional[Dict[str, Any]] = None
     output_data: Optional[Dict[str, Any]] = None
-    latency_ms: int = 0
-    tokens: int = 0
-    error_message: Optional[str] = None
+    latency_ms: int = Field(default=0, ge=0, le=3_600_000)
+    tokens: int = Field(default=0, ge=0, le=10_000_000)
+    error_message: Optional[str] = Field(default=None, max_length=5000)
 
 
 class TraceIngestRequest(BaseModel):
-    feature_name: str
-    input_payload: Dict[str, Any]
-    output_text: Optional[str] = None
-    trace_type: str = "production"
+    model_config = ConfigDict(extra="forbid")
+
+    feature_name: str = Field(..., min_length=1, max_length=100)
+    input_payload: Dict[str, Any] = Field(default_factory=dict)
+    output_text: Optional[str] = Field(default=None, max_length=200000)
+    trace_type: Literal["production", "regression", "evaluation", "manual", "test"] = "production"
     prompt_version_id: Optional[uuid.UUID] = None
     model_config_id: Optional[uuid.UUID] = None
-    model_name: str = "gemini-2.5-flash"
-    input_tokens: int = 0
-    output_tokens: int = 0
-    latency_ms: int = 0
-    status: str = "SUCCESS"
-    error_message: Optional[str] = None
+    model_name: str = Field(default="gemini-2.5-flash", min_length=1, max_length=100)
+    input_tokens: int = Field(default=0, ge=0, le=10_000_000)
+    output_tokens: int = Field(default=0, ge=0, le=10_000_000)
+    latency_ms: int = Field(default=0, ge=0, le=3_600_000)
+    status: Literal["SUCCESS", "ERROR", "REFUSAL"] = "SUCCESS"
+    error_message: Optional[str] = Field(default=None, max_length=5000)
     metadata_json: Optional[Dict[str, Any]] = None
-    spans: Optional[List[SpanIngest]] = None
+    spans: Optional[List[SpanIngest]] = Field(default=None, max_length=100)
 
 
 class SpanOut(BaseModel):

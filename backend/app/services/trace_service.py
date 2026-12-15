@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
 
 from backend.app.models.trace import Trace, Span
-from backend.app.core.redactor import sanitize_payload
+from backend.app.models.prompt import Prompt, PromptVersion, ModelConfig
+from backend.app.core.redactor import sanitize_payload, redact_string
 from backend.app.core.pricing import compute_cost_usd
 
 
@@ -28,14 +29,34 @@ def ingest_trace(
     status: str = "SUCCESS",
     error_message: Optional[str] = None,
     metadata_json: Optional[Dict[str, Any]] = None,
-    spans_data: Optional[List[Dict[str, Any]]] = None
+    spans_data: Optional[List[Dict[str, Any]]] = None,
 ) -> Trace:
     """
-    Persists a trace with automated PII/credential sanitization and exact cost computation.
+    Persists a trace with project FK verification, automated PII/secret sanitization, and cost accounting.
     """
+    if prompt_version_id is not None:
+        pv_owned = (
+            db.query(PromptVersion.id)
+            .join(Prompt, Prompt.id == PromptVersion.prompt_id)
+            .filter(PromptVersion.id == prompt_version_id, Prompt.project_id == project_id)
+            .first()
+        )
+        if not pv_owned:
+            raise ValueError("Referenced prompt version not found in this project.")
+
+    if model_config_id is not None:
+        cfg_owned = (
+            db.query(ModelConfig.id)
+            .filter(ModelConfig.id == model_config_id, ModelConfig.project_id == project_id)
+            .first()
+        )
+        if not cfg_owned:
+            raise ValueError("Referenced model configuration not found in this project.")
+
     clean_input = sanitize_payload(input_payload)
     clean_output = sanitize_payload(output_text) if output_text else None
     clean_meta = sanitize_payload(metadata_json) if metadata_json else None
+    clean_error = redact_string(error_message) if error_message else None
 
     total_tokens = input_tokens + output_tokens
     cost = compute_cost_usd(model_name, input_tokens, output_tokens)
@@ -55,13 +76,14 @@ def ingest_trace(
         cost_usd=cost,
         latency_ms=latency_ms,
         status=status,
-        error_message=error_message,
-        metadata_json=clean_meta
+        error_message=clean_error,
+        metadata_json=clean_meta,
     )
     db.add(trace)
 
     if spans_data:
         for span_dict in spans_data:
+            raw_span_err = span_dict.get("error_message")
             span = Span(
                 id=uuid.uuid4(),
                 trace_id=trace.id,
@@ -72,7 +94,7 @@ def ingest_trace(
                 output_data=sanitize_payload(span_dict.get("output_data")),
                 latency_ms=span_dict.get("latency_ms", 0),
                 tokens=span_dict.get("tokens", 0),
-                error_message=span_dict.get("error_message")
+                error_message=redact_string(raw_span_err) if raw_span_err else None,
             )
             db.add(span)
 

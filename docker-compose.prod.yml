@@ -1,0 +1,64 @@
+# Production Docker Compose override.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+services:
+  postgres:
+    ports: !reset []
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    ports: !reset []
+    command: ["sh", "-c", "exec redis-server --requirepass \"${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}\" --appendonly yes --maxmemory-policy noeviction"]
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    environment:
+      - ENVIRONMENT=production
+      - DATABASE_URL=postgresql+psycopg2://${MIGRATOR_DB_USER:-veritas_migrator}:${MIGRATOR_DB_PASSWORD:?Set MIGRATOR_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas_ai_dev}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  backend:
+    environment:
+      - ENVIRONMENT=production
+      - SECRET_KEY=${SECRET_KEY:?Set strong SECRET_KEY in .env}
+      - API_KEY_PEPPER=${API_KEY_PEPPER:?Set strong API_KEY_PEPPER in .env}
+      - CORS_ORIGINS=${CORS_ORIGINS:?Set explicit production CORS_ORIGINS in .env}
+      - TRUSTED_HOSTS=${TRUSTED_HOSTS:?Set explicit production TRUSTED_HOSTS in .env}
+      - DATABASE_URL=postgresql+psycopg2://${APP_DB_USER:-veritas_app}:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas_ai_dev}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DEFAULT_PROVIDER=${DEFAULT_PROVIDER:-simulated}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  worker:
+    environment:
+      - ENVIRONMENT=production
+      - SECRET_KEY=${SECRET_KEY:?Set strong SECRET_KEY in .env}
+      - API_KEY_PEPPER=${API_KEY_PEPPER:?Set strong API_KEY_PEPPER in .env}
+      - CORS_ORIGINS=${CORS_ORIGINS:?Set explicit production CORS_ORIGINS in .env}
+      - TRUSTED_HOSTS=${TRUSTED_HOSTS:?Set explicit production TRUSTED_HOSTS in .env}
+      - DATABASE_URL=postgresql+psycopg2://${WORKER_DB_USER:-veritas_worker}:${WORKER_DB_PASSWORD:?Set WORKER_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas_ai_dev}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DEFAULT_PROVIDER=${DEFAULT_PROVIDER:-simulated}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  frontend:
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env}
+      - BACKEND_API_URL=${BACKEND_API_URL:-http://backend:8000}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

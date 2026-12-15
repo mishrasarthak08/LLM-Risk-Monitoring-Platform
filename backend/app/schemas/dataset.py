@@ -8,9 +8,11 @@ from pydantic import BaseModel, Field, ConfigDict
 
 
 class DatasetCreate(BaseModel):
-    name: str
-    slug: str
-    description: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: str = Field(..., min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    description: Optional[str] = Field(default=None, max_length=1000)
 
 
 class DatasetCaseOut(BaseModel):

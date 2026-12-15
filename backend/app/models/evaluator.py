@@ -4,7 +4,7 @@ VERITAS AI — Evaluation Engine, Rubrics, Evaluators, and Evaluation Runs
 import uuid
 import datetime
 from typing import Optional, List, Any
-from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, Boolean, UniqueConstraint
+from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, Boolean, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.models.base import Base, GUID, TimestampMixin
 
@@ -68,6 +68,10 @@ class EvaluationRun(Base, TimestampMixin):
     summary_metrics: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
     results: Mapped[List["EvaluationResult"]] = relationship("EvaluationResult", back_populates="evaluation_run", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("ix_evaluation_runs_project_created", "project_id", "created_at"),
+    )
 
 
 class EvaluationResult(Base, TimestampMixin):

@@ -4,7 +4,7 @@ VERITAS AI — Tenant, Organization, User, Project & API Key Models
 import uuid
 import datetime
 from typing import Optional, List
-from sqlalchemy import String, Text, Boolean, DateTime, ForeignKey, func, UniqueConstraint
+from sqlalchemy import String, Text, Boolean, DateTime, JSON, ForeignKey, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.models.base import Base, GUID, TimestampMixin
 
@@ -30,6 +30,10 @@ class User(Base, TimestampMixin):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_superuser: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    token_valid_after: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     memberships: Mapped[List["Membership"]] = relationship("Membership", back_populates="user", cascade="all, delete-orphan")
 
@@ -68,6 +72,10 @@ class Project(Base, TimestampMixin):
     )
 
 
+ALLOWED_MEMBERSHIP_ROLES = ("OWNER", "ADMIN", "MEMBER", "VIEWER")
+ALLOWED_API_KEY_SCOPES = ("traces:write", "traces:read", "ci:run")
+
+
 class APIKey(Base, TimestampMixin):
     __tablename__ = "api_keys"
 
@@ -76,8 +84,33 @@ class APIKey(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     key_prefix: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
     hashed_key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    scopes: Mapped[Optional[list[str]]] = mapped_column(JSON, nullable=True, default=lambda: ["traces:write", "traces:read"])
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     project: Mapped["Project"] = relationship("Project", back_populates="api_keys")
 
+
+class RevokedToken(Base, TimestampMixin):
+    """Denylist of revoked JWT IDs (jti) for explicit logout and session invalidation."""
+
+    __tablename__ = "revoked_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+
+
+class AuthActionToken(Base, TimestampMixin):
+    """Single-use hashed tokens for email verification and password recovery."""
+
+    __tablename__ = "auth_action_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)  # email_verify | password_reset
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    used_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -13,16 +13,18 @@ trace_queue: queue.Queue = queue.Queue(maxsize=1000)
 
 _engine = None
 _SessionLocal = None
+_queue_lock = threading.Lock()
+_MAX_RETRIES = 3
 
 
 def get_session():
     global _engine, _SessionLocal
     if _engine is None:
-        db_url = os.getenv(
-            "DATABASE_URL",
-            "postgresql+psycopg2://dev_user:dev_password@localhost:5432/llm_monitoring_dev"
-        )
-        _engine = create_engine(db_url, pool_pre_ping=True)
+        db_url = os.getenv("DATABASE_URL")
+        if not db_url:
+            raise RuntimeError("DATABASE_URL must be configured for monitoring.tracing.async_writer.")
+        connect_args = {"connect_timeout": 5} if db_url.startswith("postgres") else {}
+        _engine = create_engine(db_url, pool_pre_ping=True, connect_args=connect_args)
         _SessionLocal = sessionmaker(
             autocommit=False, autoflush=False, bind=_engine
         )
@@ -31,25 +33,29 @@ def get_session():
 
 def worker():
     while True:
+        trace_data = None
         try:
             trace_data = trace_queue.get()
             if trace_data is None:  # Sentinel to stop worker
                 break
 
+            row_payload = {k: v for k, v in trace_data.items() if k != "_retry_count"}
             with get_session() as session:
-                trace_record = RunTrace(**trace_data)
+                trace_record = RunTrace(**row_payload)
                 session.add(trace_record)
                 session.commit()
         except Exception as e:
-            # We swallow the error and log it to avoid breaking the background thread
             logger.error(f"Failed to write trace to DB: {e}")
-            import time
-            time.sleep(1)
-            # Re-enqueue the trace for retry
-            try:
-                trace_queue.put_nowait(trace_data)
-            except queue.Full:
-                pass
+            if isinstance(trace_data, dict):
+                retries = int(trace_data.get("_retry_count", 0))
+                if retries < _MAX_RETRIES:
+                    trace_data["_retry_count"] = retries + 1
+                    import time
+                    time.sleep(1)
+                    try:
+                        trace_queue.put_nowait(trace_data)
+                    except queue.Full:
+                        pass
         finally:
             if trace_data is not None:
                 trace_queue.task_done()
@@ -62,16 +68,19 @@ writer_thread.start()
 
 def enqueue_trace(trace_data: dict):
     """
-    Non-blocking enqueue with a drop-oldest policy on overflow.
+    Non-blocking enqueue with a synchronized drop-oldest policy on overflow.
     """
-    try:
-        trace_queue.put_nowait(trace_data)
-    except queue.Full:
+    with _queue_lock:
         try:
-            # Drop oldest to make room
-            trace_queue.get_nowait()
             trace_queue.put_nowait(trace_data)
-            logger.warning("Trace queue full: dropped oldest trace.")
-        except queue.Empty:
-            # Queue was drained between Full and Empty, just put
-            trace_queue.put_nowait(trace_data)
+        except queue.Full:
+            try:
+                trace_queue.get_nowait()
+                trace_queue.task_done()
+            except queue.Empty:
+                pass
+            try:
+                trace_queue.put_nowait(trace_data)
+                logger.warning("Trace queue full: dropped oldest trace.")
+            except queue.Full:
+                logger.warning("Trace queue remained full after drop-oldest attempt.")

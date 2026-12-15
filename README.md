@@ -129,7 +129,8 @@ Create a `.env` file in the project root:
 ```ini
 ENVIRONMENT=development
 DATABASE_URL=postgresql+psycopg2://localhost:5432/veritas_ai_dev
-SECRET_KEY=09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+API_KEY_PEPPER=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
 GEMINI_API_KEY=your_gemini_api_key_here  # Optional: falls back to SimulatedProvider
 DEFAULT_PROVIDER=simulated
 ```

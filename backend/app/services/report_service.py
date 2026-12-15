@@ -135,9 +135,27 @@ def generate_governance_package(
     }
 
 
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_csv_cell(val: Any) -> Any:
+    """Neutralizes spreadsheet formula injection in exported CSV cells."""
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in CSV_FORMULA_PREFIXES:
+        return f"'{s}"
+    return s
+
+
 def export_regression_csv(db: Session, project_id: uuid.UUID) -> str:
-    """Exports regression runs as a structured CSV."""
-    runs = db.query(RegressionRun).filter(RegressionRun.project_id == project_id).order_by(desc(RegressionRun.created_at)).all()
+    """Exports regression runs as a structured CSV with formula neutralization."""
+    runs = (
+        db.query(RegressionRun)
+        .filter(RegressionRun.project_id == project_id)
+        .order_by(desc(RegressionRun.created_at))
+        .all()
+    )
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["run_id", "created_at", "trigger", "gate_decision", "decision_reason", "wilcoxon_p_value", "effect_size"])
@@ -146,11 +164,11 @@ def export_regression_csv(db: Session, project_id: uuid.UUID) -> str:
         writer.writerow([
             str(r.id),
             r.created_at.isoformat() if r.created_at else "",
-            r.trigger,
-            r.gate_decision,
-            r.decision_reason,
+            _safe_csv_cell(r.trigger),
+            _safe_csv_cell(r.gate_decision),
+            _safe_csv_cell(r.decision_reason),
             float(r.wilcoxon_p_value) if r.wilcoxon_p_value else "",
-            float(r.effect_size) if r.effect_size else ""
+            float(r.effect_size) if r.effect_size else "",
         ])
 
     return output.getvalue()

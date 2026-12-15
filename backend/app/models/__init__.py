@@ -2,7 +2,7 @@
 VERITAS AI — Models Registry
 """
 from backend.app.models.base import Base, GUID, TimestampMixin
-from backend.app.models.tenant import Organization, User, Membership, Project, APIKey
+from backend.app.models.tenant import Organization, User, Membership, Project, APIKey, RevokedToken, AuthActionToken
 from backend.app.models.prompt import ModelConfig, Prompt, PromptVersion
 from backend.app.models.dataset import Dataset, DatasetVersion, DatasetCase
 from backend.app.models.trace import Trace, Span
@@ -21,6 +21,8 @@ __all__ = [
     "Membership",
     "Project",
     "APIKey",
+    "RevokedToken",
+    "AuthActionToken",
     "ModelConfig",
     "Prompt",
     "PromptVersion",

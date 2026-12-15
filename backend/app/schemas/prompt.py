@@ -8,17 +8,21 @@ from pydantic import BaseModel, Field, ConfigDict
 
 
 class PromptCreate(BaseModel):
-    name: str
-    slug: str
-    description: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: str = Field(..., min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    description: Optional[str] = Field(default=None, max_length=1000)
 
 
 class PromptVersionCreate(BaseModel):
-    prompt_template: str
+    model_config = ConfigDict(extra="forbid")
+
+    prompt_template: str = Field(..., min_length=1, max_length=50000)
     template_variables: Optional[Dict[str, Any]] = None
-    system_instruction: Optional[str] = None
-    change_summary: str = "Updated prompt"
-    version_label: Optional[str] = None
+    system_instruction: Optional[str] = Field(default=None, max_length=20000)
+    change_summary: str = Field(default="Updated prompt", max_length=500)
+    version_label: Optional[str] = Field(default=None, max_length=50)
     publish: bool = False
 
 
@@ -53,6 +57,8 @@ class PromptOut(BaseModel):
 
 
 class DiffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     version_a_id: uuid.UUID
     version_b_id: uuid.UUID
 

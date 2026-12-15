@@ -1,52 +1,52 @@
 name: Golden Set Review Workflow
+
 on:
   pull_request:
     paths:
       - 'monitoring/golden_set/data/**'
 
+permissions:
+  contents: read
+
 jobs:
   golden-set-diff:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0 # Need history to find previous golden set version
+          fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Setup Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: 'pip'
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
-          pip install -e .[dev]
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock
 
-      - name: Identify Old and New Versions
-        id: files
+      - name: Identify old and new golden dataset snapshots
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          # Finds the newest file in the PR branch
-          NEW_FILE=$(ls -t monitoring/golden_set/data/*.jsonl | head -n 1)
-          
-          # Find the newest file in the base branch (main)
-          git checkout ${{ github.event.pull_request.base.sha }}
-          OLD_FILE=$(ls -t monitoring/golden_set/data/*.jsonl | head -n 1)
-          
-          # Go back to PR branch
-          git checkout ${{ github.sha }}
-          
-          echo "old_file=$OLD_FILE" >> $GITHUB_ENV
-          echo "new_file=$NEW_FILE" >> $GITHUB_ENV
+          NEW_FILE=$(find monitoring/golden_set/data -maxdepth 1 -name '*.jsonl' | sort | tail -n 1)
+          mkdir -p /tmp/golden_base
+          BASE_FILE=$(git ls-tree -r --name-only "$BASE_SHA" -- monitoring/golden_set/data | grep '\.jsonl$' | sort | tail -n 1 || true)
+          if [ -n "$BASE_FILE" ]; then
+            git show "${BASE_SHA}:${BASE_FILE}" > /tmp/golden_base/baseline.jsonl
+            OLD_FILE=/tmp/golden_base/baseline.jsonl
+          else
+            : > /tmp/golden_base/baseline.jsonl
+            OLD_FILE=/tmp/golden_base/baseline.jsonl
+          fi
+          {
+            echo "OLD_FILE=$OLD_FILE"
+            echo "NEW_FILE=$NEW_FILE"
+          } >> "$GITHUB_ENV"
 
-      - name: Run Diff Script
-        id: diff
+      - name: Run diff script and append job summary
         run: |
-          # Note: this relies on the python modules being available in PYTHONPATH
-          python ci/golden_set_diff.py --old ${{ env.old_file }} --new ${{ env.new_file }} > diff_output.md
-          
-      - name: Comment PR
-        uses: thollander/actions-comment-pull-request@v2
-        with:
-          filePath: diff_output.md
-          comment_tag: golden_set_diff
+          PYTHONPATH=. python ci/golden_set_diff.py --old "$OLD_FILE" --new "$NEW_FILE" >> "$GITHUB_STEP_SUMMARY"

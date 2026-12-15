@@ -137,8 +137,9 @@ def traced_call(feature_name: str, trace_type: str = "production"):
                 raise
             finally:
                 latency_ms = int((time.perf_counter() - start) * 1000)
+                from backend.app.core.redactor import redact_string, sanitize_payload
 
-                # Enqueue the trace asynchronously
+                # Enqueue the trace asynchronously after scrubbing PII and credentials
                 enqueue_trace({
                     "id": trace_id,
                     "trace_type": trace_type,
@@ -146,14 +147,14 @@ def traced_call(feature_name: str, trace_type: str = "production"):
                     "prompt_version_id": prompt_version_id,
                     "model_config_id": model_config_id,
                     "golden_set_version_id": kwargs.get("golden_set_version_id"),
-                    "input_payload": kwargs.get("rendered_input", {}),
-                    "output_text": output,
+                    "input_payload": sanitize_payload(kwargs.get("rendered_input", {})),
+                    "output_text": sanitize_payload(output) if output is not None else None,
                     "input_tokens": usage.get("input_tokens"),
                     "output_tokens": usage.get("output_tokens"),
                     "cost_usd": compute_cost(model_name, usage),
                     "latency_ms": latency_ms,
                     "parent_span_id": parent_span_id,
-                    "error": error,
+                    "error": redact_string(error) if error else None,
                 })
 
                 # Restore the parent span for the outer context

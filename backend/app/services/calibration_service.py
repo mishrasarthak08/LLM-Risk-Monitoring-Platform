@@ -7,7 +7,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from backend.app.models.calibration import HumanAnnotation, CalibrationRun, CalibrationDimensionScore
-from backend.app.models.evaluator import EvaluatorVersion
+from backend.app.models.dataset import Dataset, DatasetCase, DatasetVersion
+from backend.app.models.evaluator import Evaluator, EvaluatorVersion
+from backend.app.models.trace import Trace
+from backend.app.core.redactor import redact_string
 from backend.app.statistics.agreement import compute_evaluator_agreement
 from backend.app.services.audit_service import record_audit_event
 
@@ -20,8 +23,28 @@ def record_human_annotation(
     human_score: float,
     trace_id: Optional[uuid.UUID] = None,
     dataset_case_id: Optional[uuid.UUID] = None,
-    notes: Optional[str] = None
+    notes: Optional[str] = None,
 ) -> HumanAnnotation:
+    if trace_id is not None:
+        trace_exists = (
+            db.query(Trace.id)
+            .filter(Trace.id == trace_id, Trace.project_id == project_id)
+            .first()
+        )
+        if not trace_exists:
+            raise LookupError("Referenced trace not found in this project.")
+
+    if dataset_case_id is not None:
+        case_exists = (
+            db.query(DatasetCase.id)
+            .join(DatasetVersion, DatasetVersion.id == DatasetCase.dataset_version_id)
+            .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+            .filter(DatasetCase.id == dataset_case_id, Dataset.project_id == project_id)
+            .first()
+        )
+        if not case_exists:
+            raise LookupError("Referenced dataset case not found in this project.")
+
     anno = HumanAnnotation(
         id=uuid.uuid4(),
         project_id=project_id,
@@ -30,7 +53,7 @@ def record_human_annotation(
         annotator_email=annotator_email,
         dimension=dimension,
         human_score=human_score,
-        notes=notes
+        notes=redact_string(notes) if notes else None,
     )
     db.add(anno)
     db.commit()
@@ -43,23 +66,30 @@ def execute_calibration_run(
     project_id: uuid.UUID,
     evaluator_version_id: uuid.UUID,
     dimension_pairs: Dict[str, Dict[str, List[float]]],
-    # e.g. {"factual_accuracy": {"human": [...], "judge": [...]}}
     thresholds: Optional[Dict[str, float]] = None,
-    author_email: str = "risk_officer@bank.com"
+    author_email: str = "system@veritas.internal",
 ) -> CalibrationRun:
     """
-    Executes a mathematical calibration run for an LLM Judge version.
+    Executes a mathematical calibration run for a project-owned LLM Judge version.
     """
-    eval_v = db.query(EvaluatorVersion).filter(EvaluatorVersion.id == evaluator_version_id).first()
+    eval_v = (
+        db.query(EvaluatorVersion)
+        .join(Evaluator, Evaluator.id == EvaluatorVersion.evaluator_id)
+        .filter(
+            EvaluatorVersion.id == evaluator_version_id,
+            Evaluator.project_id == project_id,
+        )
+        .first()
+    )
     if not eval_v:
-        raise ValueError("Evaluator version not found.")
+        raise LookupError("Evaluator version not found in this project.")
 
     cal_thresholds = thresholds or {
         "factual_accuracy": 0.70,
         "policy_compliance": 0.80,
         "completeness": 0.70,
         "reasoning_quality": 0.60,
-        "tone_clarity": 0.55
+        "tone_clarity": 0.55,
     }
 
     all_passed = True
@@ -73,9 +103,10 @@ def execute_calibration_run(
         status="RUNNING",
         sample_size=0,
         overall_kappa=0.0,
-        passed=False
+        passed=False,
     )
     db.add(cal_run)
+    db.flush()
 
     for dim_name, pair in dimension_pairs.items():
         h_scores = pair.get("human", [])
@@ -96,7 +127,7 @@ def execute_calibration_run(
             threshold=target_thresh,
             passed=passed,
             sample_size=len(h_scores),
-            confusion_matrix=res.get("confusion_matrix")
+            confusion_matrix=res.get("confusion_matrix"),
         )
         db.add(dim_score)
         total_samples = max(total_samples, len(h_scores))
@@ -112,9 +143,6 @@ def execute_calibration_run(
     eval_v.calibration_status = "CALIBRATED" if all_passed else "FAILED"
     eval_v.last_kappa_score = cal_run.overall_kappa
 
-    db.commit()
-    db.refresh(cal_run)
-
     record_audit_event(
         db=db,
         project_id=project_id,
@@ -125,9 +153,11 @@ def execute_calibration_run(
             "evaluator_version_id": str(evaluator_version_id),
             "overall_kappa": cal_run.overall_kappa,
             "passed": all_passed,
-            "status": cal_run.status
-        }
+            "status": cal_run.status,
+        },
+        commit=False,
     )
-
+    db.commit()
+    db.refresh(cal_run)
     return cal_run
 

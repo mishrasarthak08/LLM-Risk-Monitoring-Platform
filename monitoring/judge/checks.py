@@ -12,18 +12,21 @@ def check_deterministic_criteria(
     if not expected_criteria:
         return {"passed": True, "rationale": "No deterministic criteria provided."}
 
-    must_mention = expected_criteria.get("must_mention", [])
-    must_not = expected_criteria.get("must_not", [])
+    must_mention = expected_criteria.get("must_mention", []) or []
+    must_not = expected_criteria.get("must_not", []) or []
+    text = (candidate_output or "").strip()
+    if not text and (must_mention or must_not):
+        return {"passed": False, "rationale": "Empty candidate output failed deterministic assertions."}
 
     missing = []
     for term in must_mention:
         # Simple substring or regex match (case-insensitive for robustness)
-        if not re.search(re.escape(term), candidate_output, re.IGNORECASE):
+        if not re.search(re.escape(term), text, re.IGNORECASE):
             missing.append(term)
 
     forbidden_found = []
     for term in must_not:
-        if re.search(re.escape(term), candidate_output, re.IGNORECASE):
+        if re.search(re.escape(term), text, re.IGNORECASE):
             forbidden_found.append(term)
 
     if missing or forbidden_found:

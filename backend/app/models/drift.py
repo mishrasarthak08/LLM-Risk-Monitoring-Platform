@@ -4,7 +4,7 @@ VERITAS AI — Statistical Drift Detection & Incident Desk Models
 import uuid
 import datetime
 from typing import Optional, List, Any
-from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, DateTime, Boolean
+from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, DateTime, Boolean, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.models.base import Base, GUID, TimestampMixin
 
@@ -48,6 +48,11 @@ class DriftEvent(Base, TimestampMixin):
     resolved_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     triage_logs: Mapped[List["DriftTriageLog"]] = relationship("DriftTriageLog", back_populates="drift_event", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("ix_drift_events_project_created", "project_id", "created_at"),
+        Index("ix_drift_events_project_status", "project_id", "triage_status"),
+    )
 
 
 class DriftTriageLog(Base, TimestampMixin):

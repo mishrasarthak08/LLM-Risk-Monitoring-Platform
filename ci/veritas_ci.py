@@ -49,7 +49,12 @@ async def run_ci_gate(
     print(f"Comparing Baseline ({os.path.basename(baseline_prompt_path)}) vs Candidate ({os.path.basename(candidate_prompt_path)})")
 
     provider = get_llm_provider()
-    rubric = DEFAULT_CREDIT_MEMO_RUBRIC
+    if rubric_path:
+        with open(rubric_path, "r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f)
+            rubric = loaded if isinstance(loaded, dict) and "dimensions" in loaded else DEFAULT_CREDIT_MEMO_RUBRIC
+    else:
+        rubric = DEFAULT_CREDIT_MEMO_RUBRIC
 
     baseline_scores = []
     candidate_scores = []

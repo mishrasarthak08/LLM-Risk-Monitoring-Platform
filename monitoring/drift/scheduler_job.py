@@ -18,10 +18,9 @@ from monitoring.utils.json_logger import setup_json_logger
 logger = setup_json_logger(__name__)
 
 def get_engine():
-    db_url = os.getenv(
-        "DATABASE_URL",
-        "postgresql+psycopg2://dev_user:dev_password@localhost:5432/llm_monitoring_dev"
-    )
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        raise RuntimeError("DATABASE_URL environment variable must be configured.")
     return create_engine(db_url)
 
 def get_session():

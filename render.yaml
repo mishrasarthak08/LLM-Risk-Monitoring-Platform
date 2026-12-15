@@ -1,3 +1,9 @@
+databases:
+  - name: veritas-ai-db
+    databaseName: veritas_ai
+    user: veritas_app
+    plan: free
+
 services:
   - type: web
     name: veritas-ai-backend
@@ -5,18 +11,25 @@ services:
     plan: free
     dockerfilePath: Dockerfile
     dockerContext: .
-    healthCheckPath: /health
+    healthCheckPath: /readyz
+    preDeployCommand: alembic -c backend/alembic.ini upgrade head
     autoDeploy: true
     envVars:
       - key: ENVIRONMENT
         value: production
       - key: CORS_ORIGINS
-        value: "*"
+        sync: false
+      - key: TRUSTED_HOSTS
+        sync: false
       - key: SECRET_KEY
         generateValue: true
+      - key: API_KEY_PEPPER
+        generateValue: true
       - key: DATABASE_URL
-        value: sqlite:///./veritas_ai.db
+        fromDatabase:
+          name: veritas-ai-db
+          property: connectionString
       - key: REDIS_URL
-        value: redis://localhost:6379/0
+        sync: false
       - key: DEFAULT_PROVIDER
         value: simulated

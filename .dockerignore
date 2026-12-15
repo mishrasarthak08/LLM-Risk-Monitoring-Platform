@@ -1,0 +1,16 @@
+.git/
+.gitignore
+.venv/
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite*
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/
+docs/
+tests/
+tmp/

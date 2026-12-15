@@ -4,7 +4,7 @@ VERITAS AI — Trace and Span Context Handlers
 import time
 import uuid
 from typing import Any, Dict, List, Optional
-from .redactor import redact_payload
+from .redactor import redact_payload, redact_string
 
 
 class SpanContext:
@@ -28,7 +28,7 @@ class SpanContext:
         duration = time.perf_counter() - self._start_time
         self.latency_ms = max(1, int(duration * 1000))
         if exc_val:
-            self.error_message = str(exc_val)
+            self.error_message = redact_string(str(exc_val))
         return False  # Propagate exception to parent
 
     def log_input(self, data: Any):
@@ -43,9 +43,9 @@ class SpanContext:
             "span_type": self.span_type,
             "latency_ms": self.latency_ms,
             "tokens": self.tokens,
-            "input_data": self.input_data,
-            "output_data": self.output_data,
-            "error_message": self.error_message,
+            "input_data": redact_payload(self.input_data),
+            "output_data": redact_payload(self.output_data),
+            "error_message": redact_string(self.error_message) if self.error_message else None,
         }
 
 
@@ -74,9 +74,9 @@ class TraceContext:
         self.latency_ms = max(1, int(duration * 1000))
         if exc_val:
             self.status = "ERROR"
-            self.error_message = str(exc_val)
+            self.error_message = redact_string(str(exc_val))
 
-        # Enqueue trace payload for delivery
+        # Enqueue redacted trace payload for delivery
         payload = self.to_dict()
         self.client.enqueue_trace(payload)
         return False  # Propagate exception
@@ -86,7 +86,7 @@ class TraceContext:
 
     def log_output(self, data: Any):
         if isinstance(data, str):
-            self.output_text = data
+            self.output_text = redact_string(data)
         else:
             self.output_text = str(redact_payload(data))
 

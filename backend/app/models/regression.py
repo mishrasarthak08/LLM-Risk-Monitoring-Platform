@@ -4,7 +4,7 @@ VERITAS AI — Regression Suite & CI Gatekeeper Models
 import uuid
 import datetime
 from typing import Optional, List, Any
-from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, Boolean
+from sqlalchemy import String, Text, Integer, Numeric, JSON, ForeignKey, Boolean, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.models.base import Base, GUID, TimestampMixin
 
@@ -46,6 +46,10 @@ class RegressionRun(Base, TimestampMixin):
     completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(nullable=True)
 
     case_results: Mapped[List["RegressionCaseResult"]] = relationship("RegressionCaseResult", back_populates="regression_run", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("ix_regression_runs_project_created", "project_id", "created_at"),
+    )
 
 
 class RegressionCaseResult(Base, TimestampMixin):

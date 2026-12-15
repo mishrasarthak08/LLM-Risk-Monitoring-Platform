@@ -17,7 +17,9 @@ def get_engine():
         pass
         
     if not db_url:
-        db_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://dev_user:dev_password@localhost:5435/llm_monitoring_dev")
+        db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        raise RuntimeError("DATABASE_URL environment variable or Streamlit secret must be configured.")
         
     if db_url.startswith("postgres://"):
         db_url = db_url.replace("postgres://", "postgresql://", 1)

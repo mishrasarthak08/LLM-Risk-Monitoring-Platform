@@ -1,0 +1,322 @@
+name: Production CI Release Gates
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'security/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security_and_static_gates:
+    name: Security, Supply-Chain & Static Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Install hash-pinned Python CI scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r ci/requirements-ci.lock
+
+      - name: Audit Python dependencies against known CVEs (pip-audit)
+        run: |
+          pip-audit -r requirements.lock --disable-pip
+
+      - name: Run static Python security analysis (bandit)
+        run: |
+          bandit -r backend/app/ ci/ -ll
+
+      - name: Validate YAML manifests (yamllint)
+        run: |
+          yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
+            docker-compose.yml docker-compose.prod.yml render.yaml .github/workflows/
+
+      - name: Run SHA256-pinned actionlint, shellcheck, hadolint, and gitleaks
+        run: |
+          mkdir -p /tmp/ci-bin
+
+          # 1. actionlint v1.7.12
+          curl -fsSL -o /tmp/actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp/ci-bin actionlint
+
+          # 2. shellcheck v0.10.0
+          curl -fsSL -o /tmp/shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz"
+          echo "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87  /tmp/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/shellcheck.tar.xz -C /tmp/ci-bin --strip-components=1 shellcheck-v0.10.0/shellcheck
+
+          # 3. hadolint v2.14.0
+          curl -fsSL -o /tmp/ci-bin/hadolint \
+            "https://github.com/hadolint/hadolint/releases/download/v2.14.0/hadolint-Linux-x86_64"
+          echo "6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc5a47  /tmp/ci-bin/hadolint" | sha256sum -c -
+          chmod +x /tmp/ci-bin/hadolint
+
+          # 4. gitleaks v8.30.1
+          curl -fsSL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/ci-bin gitleaks
+
+          export PATH="/tmp/ci-bin:$PATH"
+          actionlint -color
+          shellcheck infra/postgres/init-roles.sh
+          hadolint Dockerfile frontend/Dockerfile
+          gitleaks detect --no-banner --redact --source .
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Audit frontend dependencies (npm audit)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --audit-level=high
+
+  database_and_backend_gates:
+    name: PostgreSQL 5-Role Privilege, RLS & Backend Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: veritas_admin
+          POSTGRES_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_adm
+          POSTGRES_DB: veritas_ai_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U veritas_admin -d veritas_ai_dev"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      ENVIRONMENT: development
+      SECRET_KEY: ${{ github.run_id }}_${{ github.run_attempt }}_ci_secret_key_min_32_bytes
+      API_KEY_PEPPER: ${{ github.run_id }}_${{ github.run_attempt }}_ci_api_pepper_min_32_bytes
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      TRUSTED_HOSTS: localhost,127.0.0.1,testserver
+      DEFAULT_PROVIDER: simulated
+      REDIS_URL: redis://127.0.0.1:6379/0
+      MIGRATOR_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_mig_pw
+      APP_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_app_pw
+      WORKER_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_wrk_pw
+      TEST_PG_ADMIN_URL: postgresql+psycopg2://veritas_admin:${{ github.run_id }}_${{ github.run_attempt }}_adm@127.0.0.1:5432/veritas_ai_dev
+      TEST_PG_MIGRATOR_URL: postgresql+psycopg2://veritas_migrator:${{ github.run_id }}_${{ github.run_attempt }}_mig_pw@127.0.0.1:5432/veritas_ai_dev
+      TEST_PG_APP_URL: postgresql+psycopg2://veritas_app:${{ github.run_id }}_${{ github.run_attempt }}_app_pw@127.0.0.1:5432/veritas_ai_dev
+      TEST_PG_WORKER_URL: postgresql+psycopg2://veritas_worker:${{ github.run_id }}_${{ github.run_attempt }}_wrk_pw@127.0.0.1:5432/veritas_ai_dev
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install hash-pinned Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock
+
+      - name: Provision PostgreSQL 5-role privilege separation
+        run: |
+          PYTHONPATH=. python backend/app/scripts/provision_postgres_roles.py \
+            --admin-url "$TEST_PG_ADMIN_URL"
+
+      - name: Run full Alembic migrations as non-superuser veritas_migrator
+        run: |
+          DATABASE_URL="$TEST_PG_MIGRATOR_URL" PYTHONPATH=. alembic -c backend/alembic.ini upgrade head
+          DATABASE_URL="$TEST_PG_MIGRATOR_URL" PYTHONPATH=. alembic -c backend/alembic.ini check
+
+      - name: Verify idempotent privilege posture
+        run: |
+          PYTHONPATH=. python backend/app/scripts/provision_postgres_roles.py \
+            --admin-url "$TEST_PG_ADMIN_URL" --verify-only
+
+      - name: Run full pytest suite against PostgreSQL (admin fixture + veritas_app/veritas_worker tests) & Redis
+        env:
+          DATABASE_URL: postgresql+psycopg2://veritas_admin:${{ github.run_id }}_${{ github.run_attempt }}_adm@127.0.0.1:5432/veritas_ai_dev
+        run: |
+          PYTHONPATH=. pytest tests/ -v --tb=short
+
+      - name: Run CI smoke & regression gate checks
+        run: |
+          PYTHONPATH=. python ci/smoke_test.py
+          PYTHONPATH=. python ci/veritas_ci.py \
+            --baseline app/feature/prompts/credit_memo_v1.yaml \
+            --candidate app/feature/prompts/credit_memo_v1.yaml \
+            --dataset monitoring/golden_set/data/v0001_credit_memo.jsonl
+
+  frontend_and_e2e_gates:
+    name: Frontend Build & Full-Stack Playwright E2E (veritas_app NOBYPASSRLS)
+    runs-on: ubuntu-latest
+    needs: [security_and_static_gates, database_and_backend_gates]
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: veritas_admin
+          POSTGRES_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_adm
+          POSTGRES_DB: veritas_ai_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U veritas_admin -d veritas_ai_dev"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      ENVIRONMENT: development
+      SECRET_KEY: ${{ github.run_id }}_${{ github.run_attempt }}_ci_secret_key_min_32_bytes
+      API_KEY_PEPPER: ${{ github.run_id }}_${{ github.run_attempt }}_ci_api_pepper_min_32_bytes
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      TRUSTED_HOSTS: localhost,127.0.0.1,testserver
+      DEFAULT_PROVIDER: simulated
+      REDIS_URL: redis://127.0.0.1:6379/0
+      MIGRATOR_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_mig_pw
+      APP_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_app_pw
+      WORKER_DB_PASSWORD: ${{ github.run_id }}_${{ github.run_attempt }}_wrk_pw
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.12 & Node.js 22
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend & frontend dependencies + Playwright Chromium
+        run: |
+          pip install --require-hashes -r requirements.lock
+          cd frontend && npm ci && npx playwright install chromium --with-deps
+
+      - name: Provision roles, run migrations as veritas_migrator, and seed E2E demo workspace
+        run: |
+          ADMIN_URL="postgresql+psycopg2://veritas_admin:${{ github.run_id }}_${{ github.run_attempt }}_adm@127.0.0.1:5432/veritas_ai_dev"
+          MIG_URL="postgresql+psycopg2://veritas_migrator:${{ github.run_id }}_${{ github.run_attempt }}_mig_pw@127.0.0.1:5432/veritas_ai_dev"
+          PYTHONPATH=. python backend/app/scripts/provision_postgres_roles.py --admin-url "$ADMIN_URL"
+          DATABASE_URL="$MIG_URL" PYTHONPATH=. alembic -c backend/alembic.ini upgrade head
+          DATABASE_URL="$ADMIN_URL" PYTHONPATH=. python backend/app/scripts/seed_demo_data.py
+
+      - name: Typecheck, ESLint, and Next.js production build
+        working-directory: frontend
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm run build
+
+      - name: Run full Playwright suite against veritas_app FastAPI + Next.js
+        run: |
+          APP_URL="postgresql+psycopg2://veritas_app:${{ github.run_id }}_${{ github.run_attempt }}_app_pw@127.0.0.1:5432/veritas_ai_dev"
+          DATABASE_URL="$APP_URL" PYTHONPATH=. uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 &
+          UV_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/readyz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/readyz
+
+          (cd frontend && NEXT_PUBLIC_API_URL="http://localhost:8000/api/v1" BACKEND_API_URL="http://127.0.0.1:8000" npx next start -H 127.0.0.1 -p 3000) &
+          NX_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+
+          set +e
+          (cd frontend && npx playwright test --reporter=list)
+          E2E_RC=$?
+          kill "$UV_PID" "$NX_PID" 2>/dev/null || true
+          exit "$E2E_RC"
+
+  container_validation_gates:
+    name: Docker Image Builds, Non-Root UID & Compose Validation
+    runs-on: ubuntu-latest
+    needs: [security_and_static_gates]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Install hash-pinned YAML parser
+        run: pip install --require-hashes -r ci/requirements-ci.lock
+
+      - name: Validate Compose dev and production configurations
+        run: |
+          export POSTGRES_PASSWORD=ci_pg_pw MIGRATOR_DB_PASSWORD=ci_mig_pw APP_DB_PASSWORD=ci_app_pw WORKER_DB_PASSWORD=ci_wrk_pw
+          export REDIS_PASSWORD=ci_redis_pw SECRET_KEY=ci_secret_key_for_compose_validation_min_32 API_KEY_PEPPER=ci_pepper_for_compose_validation_min_32
+          export CORS_ORIGINS=https://app.veritas.example TRUSTED_HOSTS=app.veritas.example NEXT_PUBLIC_API_URL=https://app.veritas.example/api/v1
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config > /tmp/prod_compose_rendered.yml
+          # Verify production override removes exposed host ports on postgres & redis
+          python3 - <<'PY'
+          import yaml
+          rendered = yaml.safe_load(open("/tmp/prod_compose_rendered.yml"))
+          for svc in ("postgres", "redis"):
+              assert not rendered["services"][svc].get("ports"), f"{svc} must not expose host ports in production!"
+          PY
+
+      - name: Build backend & frontend images and enforce non-root runtime UIDs
+        run: |
+          docker build -t veritas-backend:ci -f Dockerfile .
+          docker build -t veritas-frontend:ci -f frontend/Dockerfile ./frontend
+
+          BACKEND_UID=$(docker run --rm --entrypoint id veritas-backend:ci -u)
+          FRONTEND_UID=$(docker run --rm --entrypoint id veritas-frontend:ci -u)
+          test "$BACKEND_UID" != "0"
+          test "$FRONTEND_UID" != "0"
+          docker run --rm --entrypoint python veritas-backend:ci -c "import backend.app.main; import alembic; print('IMAGE_IMPORTS_OK')"
