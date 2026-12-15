@@ -1,7 +1,8 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { api, getErrorMessage } from "@/lib/api";
 
 export interface ProjectItem {
   id: string;
@@ -17,7 +18,9 @@ interface ProjectContextValue {
   activeProject: ProjectItem | null;
   setActiveProject: (project: ProjectItem) => void;
   refreshProjects: () => Promise<ProjectItem[]>;
+  resetProjects: () => void;
   loading: boolean;
+  error: string | null;
 }
 
 const ProjectContext = createContext<ProjectContextValue>({
@@ -25,17 +28,22 @@ const ProjectContext = createContext<ProjectContextValue>({
   activeProject: null,
   setActiveProject: () => {},
   refreshProjects: async () => [],
+  resetProjects: () => {},
   loading: true,
+  error: null,
 });
 
 export function ProjectProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [activeProject, setActiveProjectState] = useState<ProjectItem | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const refreshProjects = useCallback(async () => {
     try {
       const list = await api.getProjects();
+      setError(null);
       setProjects(list);
       const savedId =
         typeof window !== "undefined"
@@ -49,7 +57,8 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
         localStorage.removeItem("veritas_project_id");
       }
       return list;
-    } catch {
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Unable to load workspace projects."));
       return [];
     } finally {
       setLoading(false);
@@ -57,8 +66,21 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshProjects();
+    const id = window.setTimeout(() => {
+      void refreshProjects();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [refreshProjects]);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setProjects([]);
+      setActiveProjectState(null);
+      router.replace("/login");
+    };
+    window.addEventListener("veritas:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("veritas:unauthorized", onUnauthorized);
+  }, [router]);
 
   const setActiveProject = (project: ProjectItem) => {
     setActiveProjectState(project);
@@ -67,6 +89,15 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const resetProjects = useCallback(() => {
+    setProjects([]);
+    setActiveProjectState(null);
+    setError(null);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("veritas_project_id");
+    }
+  }, []);
+
   return (
     <ProjectContext.Provider
       value={{
@@ -74,7 +105,9 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
         activeProject,
         setActiveProject,
         refreshProjects,
+        resetProjects,
         loading,
+        error,
       }}
     >
       {children}

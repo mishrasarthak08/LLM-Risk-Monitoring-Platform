@@ -1,28 +1,33 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
   ArrowRight,
+  Check,
   FileCode2,
   FlaskConical,
+  FolderKanban,
   Globe,
   LayoutDashboard,
   Search,
   Settings,
   Sparkles,
 } from "lucide-react";
+import { useProject } from "@/components/providers/ProjectContext";
 
 interface CommandItem {
   id: string;
   title: string;
-  category: "Pages" | "Actions";
+  category: "Pages" | "Actions" | "Switch Project";
   icon: React.ElementType;
-  href: string;
+  href?: string;
+  projectId?: string;
+  active?: boolean;
 }
 
-const commands: CommandItem[] = [
+const staticCommands: CommandItem[] = [
   { id: "dash", title: "Overview", category: "Pages", icon: LayoutDashboard, href: "/dashboard" },
   { id: "traces", title: "Traces & Logs", category: "Pages", icon: Activity, href: "/traces" },
   { id: "prompts", title: "Prompt Registry", category: "Pages", icon: FileCode2, href: "/prompts" },
@@ -38,6 +43,22 @@ export function CommandPalette() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const router = useRouter();
   const listboxId = useId();
+  const { projects, activeProject, setActiveProject } = useProject();
+
+  const commands = useMemo<CommandItem[]>(() => {
+    const projectItems: CommandItem[] =
+      projects.length > 1
+        ? projects.map((p) => ({
+            id: `proj-${p.id}`,
+            title: `Switch to ${p.name}`,
+            category: "Switch Project",
+            icon: FolderKanban,
+            projectId: p.id,
+            active: activeProject?.id === p.id,
+          }))
+        : [];
+    return [...staticCommands, ...projectItems];
+  }, [projects, activeProject]);
 
   const filtered = commands.filter(
     (cmd) =>
@@ -46,12 +67,17 @@ export function CommandPalette() {
   );
 
   const handleSelect = useCallback(
-    (href: string) => {
+    (item: CommandItem) => {
       setOpen(false);
       setQuery("");
-      router.push(href);
+      if (item.projectId) {
+        const matched = projects.find((p) => p.id === item.projectId);
+        if (matched) setActiveProject(matched);
+        return;
+      }
+      if (item.href) router.push(item.href);
     },
-    [router]
+    [projects, router, setActiveProject]
   );
 
   useEffect(() => {
@@ -78,7 +104,7 @@ export function CommandPalette() {
       } else if (e.key === "Enter") {
         e.preventDefault();
         if (filtered[selectedIndex]) {
-          handleSelect(filtered[selectedIndex].href);
+          handleSelect(filtered[selectedIndex]);
         }
       }
     };
@@ -147,7 +173,7 @@ export function CommandPalette() {
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  onClick={() => handleSelect(item.href)}
+                  onClick={() => handleSelect(item)}
                   onMouseEnter={() => setSelectedIndex(index)}
                   className={`w-full px-3 py-2 rounded-[3px] flex items-center justify-between text-xs transition-colors ${
                     isSelected
@@ -155,9 +181,9 @@ export function CommandPalette() {
                       : "text-ink-secondary hover:bg-subtle/60"
                   }`}
                 >
-                  <div className="flex items-center space-x-2.5">
+                  <div className="flex items-center space-x-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 ${
+                      className={`w-4 h-4 shrink-0 ${
                         isSelected
                           ? item.category === "Pages"
                             ? "text-accent"
@@ -166,9 +192,12 @@ export function CommandPalette() {
                       }`}
                       aria-hidden="true"
                     />
-                    <span>{item.title}</span>
+                    <span className="truncate">{item.title}</span>
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 shrink-0">
+                    {item.active && (
+                      <Check className="w-3.5 h-3.5 text-viridian" aria-hidden="true" />
+                    )}
                     <span className="text-[10px] font-mono text-ink-muted">
                       {item.category}
                     </span>

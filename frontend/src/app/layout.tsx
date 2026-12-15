@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import localFont from "next/font/local";
 import "./globals.css";
 import { ThemeProvider } from "@/components/providers/ThemeContext";
 import { ToastProvider } from "@/components/providers/ToastContext";
+import { getSiteUrl } from "@/lib/site";
 
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
@@ -33,9 +35,13 @@ const instrumentSerif = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Veritas — LLM Observability, Evaluations & Prompt Control",
+  metadataBase: new URL(getSiteUrl()),
+  title: {
+    default: "VERITAS AI — LLM Risk Monitoring, Evaluations & Governance",
+    template: "%s | VERITAS AI",
+  },
   description:
-    "Trace production LLM requests, manage prompt versions with safe diffs, and run automated evaluations on your AI applications.",
+    "Trace production LLM requests with client-side PII redaction, version immutable prompts, and enforce paired Wilcoxon CI regression gates.",
 };
 
 const themeInitScript = `
@@ -47,11 +53,12 @@ const themeInitScript = `
 })();
 `;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html
       lang="en"
@@ -59,7 +66,10 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: themeInitScript }}
+        />
       </head>
       <body className="font-sans bg-canvas text-ink antialiased min-h-screen selection:bg-accent/15 selection:text-ink">
         <ThemeProvider>

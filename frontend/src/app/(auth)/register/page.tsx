@@ -6,17 +6,6 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
-interface AuthResponse {
-  access_token: string;
-  token_type: string;
-  user: {
-    id: string;
-    email: string;
-    full_name: string;
-    is_active: boolean;
-  };
-}
-
 export default function RegisterPage() {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
@@ -40,6 +29,7 @@ export default function RegisterPage() {
     try {
       const response = await fetch(`${API_BASE_URL}/auth/register`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -63,12 +53,11 @@ export default function RegisterPage() {
         throw new Error(detail);
       }
 
-      const data = (await response.json()) as AuthResponse;
-      localStorage.setItem("veritas_token", data.access_token);
-      localStorage.setItem("veritas_user", JSON.stringify(data.user));
+      await response.json();
       localStorage.removeItem("veritas_project_id");
 
       router.push("/onboarding");
+      router.refresh();
     } catch (err: unknown) {
       setError(
         err instanceof Error ? err.message : "Failed to register account."
@@ -168,7 +157,7 @@ export default function RegisterPage() {
               id={passwordId}
               type={showPassword ? "text" : "password"}
               required
-              minLength={8}
+              minLength={12}
               autoComplete="new-password"
               placeholder="••••••••••••"
               value={password}
@@ -190,7 +179,7 @@ export default function RegisterPage() {
             </button>
           </div>
           <p className="text-[11px] text-ink-muted mt-1">
-            Minimum 8 characters.
+            Minimum 12 characters.
           </p>
         </div>
 

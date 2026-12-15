@@ -1,0 +1,9 @@
+.git/
+node_modules/
+.next/
+.env
+.env.*
+playwright-report/
+test-results/
+e2e/
+.DS_Store

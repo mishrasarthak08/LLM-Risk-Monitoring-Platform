@@ -2,8 +2,24 @@
  * Veritas — Typed API Client with Automatic Tenant & Auth Header Injection
  */
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
+export const SDK_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+export const API_BASE_URL = "/api/v1";
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  email_verified?: boolean;
+  mfa_enabled?: boolean;
+}
+
+export interface MFASetupRecord {
+  secret: string;
+  otpauth_uri: string;
+}
 
 export function getErrorMessage(err: unknown, fallback = "Request failed."): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -24,7 +40,9 @@ export interface APIKeyRecord {
   name: string;
   key_prefix: string;
   raw_key?: string | null;
+  scopes?: string[] | null;
   is_active: boolean;
+  expires_at?: string | null;
   created_at: string;
   last_used_at?: string | null;
 }
@@ -236,35 +254,142 @@ export interface DriftEventRecord {
   created_at: string;
 }
 
-function getAuthHeaders(): Record<string, string> {
+export interface AuditEventRecord {
+  id: string;
+  project_id: string;
+  sequence_number: number;
+  actor_email: string;
+  event_type: string;
+  payload_json: Record<string, unknown>;
+  previous_hash: string;
+  record_hash: string;
+  created_at: string;
+}
+
+export interface AuditVerifyRecord {
+  is_valid: boolean;
+  total_records: number;
+  head_hash?: string | null;
+  broken_sequence?: number | null;
+  tampered_record_id?: string | null;
+  message: string;
+}
+
+export interface GovernancePackageRecord {
+  metadata: {
+    platform: string;
+    report_type: string;
+    project_name: string;
+    project_id: string;
+    generated_at: string;
+    regulatory_pillars: string[];
+  };
+  audit_chain_verification: AuditVerifyRecord;
+  prompt_inventory: Array<Record<string, unknown>>;
+  dataset_inventory: Array<Record<string, unknown>>;
+  regression_testing_evidence: Array<Record<string, unknown>>;
+  continuous_drift_evidence: Array<Record<string, unknown>>;
+  evaluator_calibration_evidence: Array<Record<string, unknown>>;
+}
+
+const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const PUBLIC_AUTH_PATHS = new Set(["/", "/login", "/register"]);
+
+let inFlightRefresh: Promise<boolean> | null = null;
+
+export function getCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const cookies = document.cookie ? document.cookie.split("; ") : [];
+  for (const item of cookies) {
+    const idx = item.indexOf("=");
+    if (idx === -1) continue;
+    const key = decodeURIComponent(item.slice(0, idx));
+    if (key === "veritas_csrf") {
+      return decodeURIComponent(item.slice(idx + 1));
+    }
+  }
+  return null;
+}
+
+function getTenantHeaders(): Record<string, string> {
   if (typeof window === "undefined") return {};
   const headers: Record<string, string> = {};
-  const token = localStorage.getItem("veritas_token");
   const projectId = localStorage.getItem("veritas_project_id");
-  if (token) headers["Authorization"] = `Bearer ${token}`;
   if (projectId) headers["X-Project-ID"] = projectId;
   return headers;
 }
 
-export async function fetchApi<T>(
+async function tryRefreshSession(): Promise<boolean> {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    try {
+      const headers: Record<string, string> = {};
+      const csrf = getCsrfToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+  return inFlightRefresh;
+}
+
+async function rawFetchApi(
   endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
+  options: RequestInit = {},
+  _retried = false
+): Promise<Response> {
   const url = `${API_BASE_URL}${endpoint}`;
+  const method = (options.method || "GET").toUpperCase();
   const isPlainText =
     options.headers &&
     (options.headers as Record<string, string>)["Content-Type"] === "text/plain";
 
+  const csrf = !SAFE_HTTP_METHODS.has(method) ? getCsrfToken() : null;
   const headers: Record<string, string> = {
     ...(isPlainText ? {} : { "Content-Type": "application/json" }),
-    ...getAuthHeaders(),
+    ...getTenantHeaders(),
+    ...(csrf ? { "X-CSRF-Token": csrf } : {}),
     ...((options.headers as Record<string, string>) || {}),
   };
 
   const response = await fetch(url, {
     ...options,
+    credentials: "include",
     headers,
   });
+
+  const hasMachineApiKey = Object.keys(headers).some(
+    (k) => k.toLowerCase() === "x-api-key"
+  );
+
+  if (
+    response.status === 401 &&
+    !_retried &&
+    !hasMachineApiKey &&
+    !endpoint.startsWith("/auth/login") &&
+    !endpoint.startsWith("/auth/register") &&
+    !endpoint.startsWith("/auth/refresh") &&
+    !endpoint.startsWith("/auth/logout")
+  ) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return rawFetchApi(endpoint, options, true);
+    }
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("veritas_project_id");
+      if (!PUBLIC_AUTH_PATHS.has(window.location.pathname)) {
+        window.dispatchEvent(new CustomEvent("veritas:unauthorized"));
+      }
+    }
+  }
 
   if (!response.ok) {
     const errorBody = await response.text();
@@ -278,10 +403,61 @@ export async function fetchApi<T>(
     throw new Error(detail || `${response.status} ${response.statusText}`);
   }
 
+  return response;
+}
+
+export async function fetchApi<T>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const response = await rawFetchApi(endpoint, options);
   return response.json() as Promise<T>;
 }
 
+export async function fetchApiText(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<string> {
+  const response = await rawFetchApi(endpoint, options);
+  return response.text();
+}
+
 export const api = {
+  // Auth & Account Security
+  getMe: () => fetchApi<UserProfile>("/auth/me"),
+  logout: () => fetchApi<{ status: string }>("/auth/logout", { method: "POST" }),
+  requestEmailVerification: (email: string) =>
+    fetchApi<{ status: string }>("/auth/request-verification", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  verifyEmail: (token: string) =>
+    fetchApi<{ status: string }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  forgotPassword: (email: string) =>
+    fetchApi<{ status: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, new_password: string) =>
+    fetchApi<{ status: string }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password }),
+    }),
+  setupMfa: () => fetchApi<MFASetupRecord>("/auth/mfa/setup", { method: "POST" }),
+  enableMfa: (code: string) =>
+    fetchApi<{ status: string }>("/auth/mfa/enable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  disableMfa: (code: string, password: string) =>
+    fetchApi<{ status: string }>("/auth/mfa/disable", {
+      method: "POST",
+      body: JSON.stringify({ code, password }),
+    }),
+
   // Projects & Keys
   getProjects: () => fetchApi<ProjectRecord[]>("/projects"),
   createProject: (data: { name: string; slug: string; description?: string }) =>
@@ -291,10 +467,19 @@ export const api = {
     }),
   getProjectKeys: (projectId: string) =>
     fetchApi<APIKeyRecord[]>(`/projects/${projectId}/api-keys`),
-  createProjectKey: (projectId: string, name: string) =>
+  createProjectKey: (
+    projectId: string,
+    payload:
+      | string
+      | {
+          name: string;
+          scopes?: string[];
+          expires_in_days?: number | null;
+        }
+  ) =>
     fetchApi<APIKeyRecord>(`/projects/${projectId}/api-keys`, {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(typeof payload === "string" ? { name: payload } : payload),
     }),
   revokeProjectKey: (projectId: string, keyId: string) =>
     fetchApi<{ status: string; id?: string }>(`/projects/${projectId}/api-keys/${keyId}`, {
@@ -304,11 +489,12 @@ export const api = {
     fetchApi<TraceRecord>(`/projects/${projectId}/test-event`, { method: "POST" }),
 
   // Traces
-  getTraces: (feature?: string, status?: string, limit = 100) => {
+  getTraces: (feature?: string, status?: string, limit = 100, offset = 0) => {
     const query = new URLSearchParams();
     if (feature) query.append("feature", feature);
     if (status && status !== "ALL") query.append("status", status);
     query.append("limit", String(limit));
+    if (offset > 0) query.append("offset", String(offset));
     return fetchApi<TraceRecord[]>(`/traces?${query.toString()}`);
   },
   getTraceDetail: (id: string) => fetchApi<TraceRecord>(`/traces/${id}`),
@@ -325,6 +511,7 @@ export const api = {
     promptId: string,
     data: {
       prompt_template: string;
+      system_instruction?: string;
       change_summary: string;
       version_label?: string;
       publish?: boolean;
@@ -407,4 +594,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ new_status, notes }),
     }),
+
+  // Cryptographic Audit & Governance Reports
+  getAuditEvents: (limit = 50, offset = 0) =>
+    fetchApi<AuditEventRecord[]>(`/audit/events?limit=${limit}&offset=${offset}`),
+  verifyAuditChain: () => fetchApi<AuditVerifyRecord>("/audit/verify"),
+  getGovernancePackage: () =>
+    fetchApi<GovernancePackageRecord>("/reports/governance-package"),
+  exportRegressionsCsv: () => fetchApiText("/reports/regressions-csv"),
 };

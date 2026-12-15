@@ -6,6 +6,7 @@
   /* Light Default: Limestone Studio */
   --bg-canvas: #f4f2ec;
   --bg-surface: #fbfaf7;
+  --bg-elevated: #ffffff;
   --bg-subtle: #eae6dc;
   --bg-code: #efece3;
   --border-subtle: #dcd7cb;
@@ -38,6 +39,7 @@
   /* Dark Mode: Deep Inkwell */
   --bg-canvas: #0e1319;
   --bg-surface: #141a22;
+  --bg-elevated: #19212c;
   --bg-subtle: #1b232e;
   --bg-code: #0a0e13;
   --border-subtle: #26313e;
@@ -167,6 +169,38 @@ body {
     border-color: var(--text-primary);
   }
 
+  .btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    background-color: rgb(var(--carmine-rgb));
+    color: var(--btn-accent-fg);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-weight: 500;
+    transition: filter 150ms ease, opacity 150ms ease;
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    filter: brightness(0.92);
+  }
+
+  .panel-elevated {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+  }
+
+  .eyebrow-label {
+    font-family: var(--font-geist-mono), ui-monospace, monospace;
+    font-size: 10px;
+    line-height: 1.4;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
   .input-field {
     background-color: var(--bg-surface);
     color: var(--text-primary);
@@ -276,4 +310,58 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+
+/* Marketing inverted editorial bands (preserve optical contrast across light & dark themes) */
+.inkwell-band {
+  --bg-canvas: #0e1319;
+  --bg-surface: #141a22;
+  --bg-subtle: #1b232e;
+  --bg-code: #0a0e13;
+  --border-subtle: #26313e;
+  --border-control: #5e6f85;
+  --border-strong: #3d4e63;
+  --text-primary: #f1efea;
+  --text-secondary: #b4bcc6;
+  --text-muted: #8792a0;
+  --btn-primary-bg: #f1efea;
+  --btn-primary-fg: #0e1319;
+  --btn-primary-hover: #ffffff;
+  --accent-rgb: 110 176 230;
+  --btn-accent-fg: #0e1319;
+  --mineral-rgb: 90 194 207;
+  --viridian-rgb: 84 199 155;
+  --ochre-rgb: 229 173 76;
+  --carmine-rgb: 240 117 135;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.prussian-band {
+  --bg-canvas: #152536;
+  --bg-surface: #1b2f45;
+  --bg-subtle: #233b56;
+  --bg-code: #0f1c2b;
+  --border-subtle: #2d4968;
+  --border-control: #6e8eb0;
+  --border-strong: #46688f;
+  --text-primary: #fbfaf7;
+  --text-secondary: #d0dae6;
+  --text-muted: #9eb0c4;
+  --btn-primary-bg: #fbfaf7;
+  --btn-primary-fg: #152536;
+  --btn-primary-hover: #ffffff;
+  --accent-rgb: 110 176 230;
+  --btn-accent-fg: #0e1319;
+  --mineral-rgb: 90 194 207;
+  --viridian-rgb: 84 199 155;
+  --ochre-rgb: 229 173 76;
+  --carmine-rgb: 240 117 135;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.warm-stone-band {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
 }

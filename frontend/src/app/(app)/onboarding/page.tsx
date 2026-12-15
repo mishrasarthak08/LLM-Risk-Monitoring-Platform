@@ -16,7 +16,7 @@ import {
 import { Header } from "@/components/layout/Header";
 import { useProject } from "@/components/providers/ProjectContext";
 import { useToast } from "@/components/providers/ToastContext";
-import { API_BASE_URL, api, getErrorMessage, TraceRecord } from "@/lib/api";
+import { SDK_BASE_URL, api, getErrorMessage, TraceRecord } from "@/lib/api";
 
 export default function OnboardingPage() {
   const { refreshProjects, setActiveProject } = useProject();
@@ -79,7 +79,7 @@ export default function OnboardingPage() {
 
 client = Veritas(
     api_key="${apiKey || "vai_live_your_api_key_here"}",
-    base_url="${API_BASE_URL}"
+    base_url="${SDK_BASE_URL}"
 )
 
 with client.trace(name="${projectSlug || "my-feature"}") as span:
@@ -92,7 +92,7 @@ with client.trace(name="${projectSlug || "my-feature"}") as span:
 
 const client = new Veritas({
   apiKey: "${apiKey || "vai_live_your_api_key_here"}",
-  baseUrl: "${API_BASE_URL}"
+  baseUrl: "${SDK_BASE_URL}"
 });
 
 await client.trace("${projectSlug || "my-feature"}", async (span) => {
@@ -102,7 +102,7 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
   span.logTokens(45, 18);
 });`;
 
-  const curlSnippet = `curl -X POST "${API_BASE_URL}/traces/ingest" \\
+  const curlSnippet = `curl -X POST "${SDK_BASE_URL}/traces/ingest" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${apiKey || "vai_live_your_api_key_here"}" \\
   -d '{
@@ -165,7 +165,7 @@ await client.trace("${projectSlug || "my-feature"}", async (span) => {
           </Link>
         </div>
 
-        <div className="border border-line bg-surface overflow-hidden">
+        <div className="panel-elevated overflow-hidden">
           <div className="h-[2px] w-full bg-subtle">
             <div
               className="h-full bg-accent transition-all duration-300"

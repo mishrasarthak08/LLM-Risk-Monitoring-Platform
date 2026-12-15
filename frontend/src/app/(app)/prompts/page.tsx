@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/layout/Header";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useProject } from "@/components/providers/ProjectContext";
 import { useToast } from "@/components/providers/ToastContext";
-import { Modal } from "@/components/ui/Modal";
 import {
   api,
   getErrorMessage,
@@ -16,16 +18,20 @@ import {
 import {
   ArrowRight,
   Braces,
+  Check,
   CheckCircle2,
+  Copy,
   FileCode2,
   GitCompare,
   History,
   Plus,
   Send,
+  ShieldAlert,
 } from "lucide-react";
 
-function extractVariables(template: string): string[] {
-  const matches = template.match(/\{\{([^}]+)\}\}|\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g);
+function extractVariables(template: string, systemInstruction?: string | null): string[] {
+  const combined = `${systemInstruction || ""}\n${template || ""}`;
+  const matches = combined.match(/\{\{([^}]+)\}\}|\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g);
   if (!matches) return [];
   const clean = matches.map((m) => m.replace(/[{}]/g, "").trim()).filter(Boolean);
   return Array.from(new Set(clean));
@@ -37,6 +43,8 @@ export default function PromptsPage() {
   const [prompts, setPrompts] = useState<PromptRecord[]>([]);
   const [selectedPrompt, setSelectedPrompt] = useState<PromptRecord | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<string>("");
+  const [workbenchTab, setWorkbenchTab] = useState<"template" | "diff">("template");
+
   const [diffResult, setDiffResult] = useState<PromptDiffResponse | null>(null);
   const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
   const [versionA, setVersionA] = useState<string>("");
@@ -47,16 +55,24 @@ export default function PromptsPage() {
   const [newPromptDesc, setNewPromptDesc] = useState("");
 
   const [showNewVersion, setShowNewVersion] = useState(false);
+  const [newSystemInstruction, setNewSystemInstruction] = useState("");
   const [newTemplate, setNewTemplate] = useState("");
   const [newSummary, setNewSummary] = useState("");
   const [newLabel, setNewLabel] = useState("");
-  const [publishNow, setPublishNow] = useState(true);
+  const [publishNow, setPublishNow] = useState(false);
 
+  // Deliberate promotion confirmation modal
+  const [promoteCandidate, setPromoteCandidate] = useState<PromptVersionRecord | null>(null);
+  const [promoting, setPromoting] = useState(false);
+
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const promptNameId = useId();
   const promptDescId = useId();
+  const verSystemId = useId();
   const verTemplateId = useId();
   const verLabelId = useId();
   const verSummaryId = useId();
@@ -72,11 +88,15 @@ export default function PromptsPage() {
     if (vers.length >= 2) {
       setVersionA(vers[vers.length - 2].id);
       setVersionB(vers[vers.length - 1].id);
-      const d = await api.diffPrompts(
-        vers[vers.length - 2].id,
-        vers[vers.length - 1].id
-      );
-      setDiffResult(d);
+      try {
+        const d = await api.diffPrompts(
+          vers[vers.length - 2].id,
+          vers[vers.length - 1].id
+        );
+        setDiffResult(d);
+      } catch {
+        setDiffResult(null);
+      }
     } else if (vers.length === 1) {
       setVersionA(vers[0].id);
       setVersionB(vers[0].id);
@@ -90,6 +110,7 @@ export default function PromptsPage() {
 
   const loadPrompts = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await api.getPrompts();
       const list = Array.isArray(data) ? data : [];
@@ -101,16 +122,20 @@ export default function PromptsPage() {
         setSelectedVersionId("");
         setDiffResult(null);
       }
-    } catch {
+    } catch (err: unknown) {
       setPrompts([]);
       setSelectedPrompt(null);
+      setLoadError(getErrorMessage(err, "Failed to load prompts."));
     } finally {
       setLoading(false);
     }
   }, [loadPromptDetail]);
 
   useEffect(() => {
-    loadPrompts();
+    const id = window.setTimeout(() => {
+      void loadPrompts();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [activeProject?.id, loadPrompts]);
 
   const handleCompare = async (aId: string, bId: string) => {
@@ -167,6 +192,7 @@ export default function PromptsPage() {
     try {
       await api.createPromptVersion(selectedPrompt.id, {
         prompt_template: newTemplate,
+        system_instruction: newSystemInstruction.trim() || undefined,
         change_summary: newSummary || "Updated prompt template",
         version_label: newLabel || undefined,
         publish: publishNow,
@@ -174,6 +200,7 @@ export default function PromptsPage() {
       setShowNewVersion(false);
       setNewSummary("");
       setNewLabel("");
+      setNewSystemInstruction("");
       await loadPromptDetail(selectedPrompt.id);
       toast({
         title: publishNow
@@ -192,30 +219,42 @@ export default function PromptsPage() {
     }
   };
 
-  const handlePublishVersion = async (versionId: string) => {
-    if (!selectedPrompt) return;
+  const handleConfirmPromote = async () => {
+    if (!selectedPrompt || !promoteCandidate) return;
+    setPromoting(true);
     try {
-      await api.publishPromptVersion(selectedPrompt.id, versionId);
+      await api.publishPromptVersion(selectedPrompt.id, promoteCandidate.id);
       await loadPromptDetail(selectedPrompt.id);
-      toast({ title: "Production prompt version updated", tone: "success" });
+      toast({
+        title: `Promoted ${promoteCandidate.version_label} to production`,
+        tone: "success",
+      });
+      setPromoteCandidate(null);
     } catch (err: unknown) {
       toast({
         title: "Failed to promote version",
         description: getErrorMessage(err),
         tone: "error",
       });
+    } finally {
+      setPromoting(false);
     }
   };
+
+  const activeProductionVersion = useMemo(() => {
+    const vers = selectedPrompt?.versions || [];
+    return vers.find((v: PromptVersionRecord) => v.is_published) || null;
+  }, [selectedPrompt]);
 
   const inspectedVersion = useMemo(() => {
     const vers = selectedPrompt?.versions || [];
     return (
       vers.find((v: PromptVersionRecord) => v.id === selectedVersionId) ||
-      vers.find((v: PromptVersionRecord) => v.is_published) ||
+      activeProductionVersion ||
       vers[0] ||
       null
     );
-  }, [selectedPrompt, selectedVersionId]);
+  }, [selectedPrompt, selectedVersionId, activeProductionVersion]);
 
   const versionAObj = useMemo(
     () =>
@@ -233,16 +272,26 @@ export default function PromptsPage() {
   );
 
   const detectedVars = useMemo(
-    () => extractVariables(inspectedVersion?.prompt_template || ""),
+    () =>
+      extractVariables(
+        inspectedVersion?.prompt_template || "",
+        inspectedVersion?.system_instruction
+      ),
     [inspectedVersion]
+  );
+
+  const editorPreviewVars = useMemo(
+    () => extractVariables(newTemplate, newSystemInstruction),
+    [newTemplate, newSystemInstruction]
   );
 
   const openVersionEditor = (baseVersion?: PromptVersionRecord | null) => {
     const source = baseVersion || inspectedVersion;
+    setNewSystemInstruction(source?.system_instruction || "");
     setNewTemplate(source?.prompt_template || "");
     setNewSummary("");
     setNewLabel("");
-    setPublishNow(true);
+    setPublishNow(false);
     setShowNewVersion(true);
   };
 
@@ -250,18 +299,37 @@ export default function PromptsPage() {
     <>
       <Header
         title="Prompts"
-        subtitle="Manage prompt templates, version history, and production rollouts"
+        subtitle="Version immutable templates, inspect structural diffs, and promote production releases"
       />
 
       <main className="p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
-        {/* Control Strip */}
-        <div className="border border-line bg-surface p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
+        {loadError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-[3px] border border-carmine/40 bg-carmine/10 text-xs text-carmine flex items-center justify-between gap-3"
+          >
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={loadPrompts}
+              className="btn-secondary px-2.5 py-1 text-[11px] shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Top Control Bar */}
+        <div className="panel-elevated p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <select
               value={selectedPrompt?.id || ""}
-              onChange={(e) => loadPromptDetail(e.target.value)}
+              onChange={(e) => {
+                setWorkbenchTab("template");
+                void loadPromptDetail(e.target.value);
+              }}
               disabled={prompts.length === 0}
-              className="input-field px-3 py-1.5 text-xs w-full sm:w-auto sm:min-w-[240px] max-w-full"
+              className="input-field px-3 py-1.5 text-xs w-full sm:w-auto sm:min-w-[260px] max-w-full"
               aria-label="Select prompt"
             >
               {prompts.length === 0 ? (
@@ -278,7 +346,7 @@ export default function PromptsPage() {
             {selectedPrompt && (
               <Link
                 href="/evaluations?tab=regressions"
-                className="btn-secondary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
+                className="btn-secondary px-3 py-1.5 text-xs"
               >
                 <GitCompare className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                 <span>Test in Evaluations</span>
@@ -292,7 +360,7 @@ export default function PromptsPage() {
               <button
                 type="button"
                 onClick={() => openVersionEditor()}
-                className="btn-secondary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
+                className="btn-secondary px-3 py-1.5 text-xs"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>New Version</span>
@@ -301,7 +369,7 @@ export default function PromptsPage() {
             <button
               type="button"
               onClick={() => setShowNewPrompt(true)}
-              className="btn-primary px-3 py-1.5 text-xs inline-flex items-center space-x-1.5"
+              className="btn-primary px-3 py-1.5 text-xs"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>New Prompt</span>
@@ -311,16 +379,16 @@ export default function PromptsPage() {
 
         {/* Empty State */}
         {!loading && !selectedPrompt ? (
-          <div className="border border-line bg-surface p-12 text-center space-y-3">
+          <div className="panel-elevated p-12 text-center space-y-3">
             <FileCode2 className="w-8 h-8 text-accent mx-auto" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-ink">No prompts created yet</h2>
             <p className="text-xs text-ink-secondary max-w-md mx-auto">
-              Create your first prompt to version templates, compare diffs, and run regression tests against golden datasets.
+              Create your first prompt to version immutable templates, compare diffs, and gate deployments against golden datasets.
             </p>
             <button
               type="button"
               onClick={() => setShowNewPrompt(true)}
-              className="btn-primary px-4 py-2 text-xs inline-flex items-center space-x-1.5 mt-2"
+              className="btn-primary px-4 py-2 text-xs mt-2"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Create First Prompt</span>
@@ -328,34 +396,39 @@ export default function PromptsPage() {
           </div>
         ) : (
           selectedPrompt && (
-            <div className="border border-line bg-surface grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
-              {/* Left 4 cols: Prompt Overview & Interactive Version List */}
+            <div className="panel-elevated grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line min-h-[580px]">
+              {/* Left 4 Cols: Prompt Registry Navigator */}
               <div className="lg:col-span-4 flex flex-col">
-                <div className="p-5 border-b border-line">
-                  <h2 className="text-sm font-semibold text-ink">
-                    {selectedPrompt.name}
-                  </h2>
-                  <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
-                    {selectedPrompt.description || "Prompt template collection"}
+                <div className="p-5 border-b border-line space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-ink truncate">
+                      {selectedPrompt.name}
+                    </h2>
+                    <span className="font-mono text-[10px] text-ink-muted shrink-0">
+                      {selectedPrompt.slug}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-secondary leading-relaxed">
+                    {selectedPrompt.description || "Immutable prompt template lineage."}
                   </p>
                 </div>
 
-                <div className="px-4 py-2.5 bg-subtle border-b border-line flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.06em] text-ink-secondary">
-                  <span className="flex items-center space-x-1.5">
+                <div className="px-4 py-2.5 bg-subtle border-b border-line flex items-center justify-between">
+                  <span className="eyebrow-label text-ink-secondary flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
                     <span>Version History</span>
                   </span>
-                  <span className="text-ink-muted">
+                  <span className="font-mono text-[10px] text-ink-muted">
                     {selectedPrompt.versions?.length || 0} versions
                   </span>
                 </div>
 
                 {!selectedPrompt.versions || selectedPrompt.versions.length === 0 ? (
                   <div className="p-6 text-xs text-ink-muted text-center">
-                    No versions yet. Click &quot;New Version&quot; to write your template.
+                    No versions yet. Click &quot;New Version&quot; to author a template.
                   </div>
                 ) : (
-                  <ul className="divide-y divide-line max-h-[600px] overflow-y-auto">
+                  <ul className="divide-y divide-line max-h-[620px] overflow-y-auto">
                     {selectedPrompt.versions.map((ver: PromptVersionRecord) => {
                       const isInspecting = inspectedVersion?.id === ver.id;
                       return (
@@ -367,7 +440,6 @@ export default function PromptsPage() {
                               : "border-transparent hover:bg-subtle/45"
                           }`}
                         >
-                          {/* Sibling Button 1: Select version cleanly without nested buttons */}
                           <button
                             type="button"
                             aria-pressed={isInspecting}
@@ -375,18 +447,18 @@ export default function PromptsPage() {
                             className="w-full text-left px-4 pt-3.5 pb-2 block"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center space-x-2">
+                              <div className="flex items-center gap-2 min-w-0">
                                 <span className="font-mono font-semibold text-xs text-ink">
                                   {ver.version_label}
                                 </span>
                                 {ver.is_published && (
-                                  <span className="inline-flex items-center space-x-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-viridian/10 text-viridian border border-viridian/30">
-                                    <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
-                                    <span>Published</span>
-                                  </span>
+                                  <StatusBadge tone="viridian">
+                                    <CheckCircle2 className="w-2.5 h-2.5 mr-0.5" aria-hidden="true" />
+                                    Published
+                                  </StatusBadge>
                                 )}
                               </div>
-                              <span className="text-[11px] text-ink-muted font-mono tabular-nums">
+                              <span className="text-[11px] text-ink-muted font-mono tabular-nums shrink-0">
                                 {new Date(ver.created_at).toLocaleDateString()}
                               </span>
                             </div>
@@ -396,14 +468,15 @@ export default function PromptsPage() {
                             </p>
                           </button>
 
-                          {/* Sibling Footer Row: Hash + Promote Button */}
-                          <div className="px-4 pb-3 pt-1 flex items-center justify-between text-[11px] text-ink-muted font-mono">
-                            <span>{(ver.content_hash || "").slice(0, 10)}</span>
+                          <div className="px-4 pb-3 pt-1 flex items-center justify-between gap-2 text-[10px] text-ink-muted font-mono">
+                            <span className="truncate">
+                              {(ver.content_hash || "").slice(0, 10)} · {ver.author_email}
+                            </span>
                             {!ver.is_published && (
                               <button
                                 type="button"
-                                onClick={() => handlePublishVersion(ver.id)}
-                                className="font-sans text-xs font-medium text-accent hover:underline"
+                                onClick={() => setPromoteCandidate(ver)}
+                                className="font-sans text-[11px] font-medium text-accent hover:underline shrink-0"
                               >
                                 Promote to Production
                               </button>
@@ -416,83 +489,161 @@ export default function PromptsPage() {
                 )}
               </div>
 
-              {/* Right 8 cols: Inspected Template & Unified/Split Diff */}
-              <div className="lg:col-span-8 divide-y divide-line">
-                <div className="p-5 sm:p-6 space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center space-x-2">
-                      <h3 className="text-xs font-semibold text-ink uppercase tracking-[0.04em] font-mono">
-                        {inspectedVersion?.is_published
-                          ? "Production Template"
-                          : "Draft Template"}
-                      </h3>
-                      {inspectedVersion && (
-                        <span className="font-mono text-xs px-2 py-0.5 bg-subtle border border-line text-ink rounded-[2px]">
-                          {inspectedVersion.version_label}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center space-x-3">
-                      {inspectedVersion && !inspectedVersion.is_published && (
-                        <button
-                          type="button"
-                          onClick={() => handlePublishVersion(inspectedVersion.id)}
-                          className="text-xs font-medium text-viridian hover:underline"
-                        >
-                          Promote to Production
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openVersionEditor(inspectedVersion)}
-                        className="text-xs font-medium text-accent hover:underline"
-                      >
-                        Edit as new version
-                      </button>
-                    </div>
+              {/* Right 8 Cols: Studio Workbench */}
+              <div className="lg:col-span-8 flex flex-col">
+                {/* Workbench Switcher Header */}
+                <div className="px-5 py-3 border-b border-line bg-surface flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    role="tablist"
+                    aria-label="Prompt workbench views"
+                    className="inline-flex items-center border border-line-control bg-canvas rounded-[4px] p-0.5 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workbenchTab === "template"}
+                      onClick={() => setWorkbenchTab("template")}
+                      className={`px-3 py-1 rounded-[3px] transition-colors ${
+                        workbenchTab === "template"
+                          ? "bg-primary-bg text-primary-fg font-medium"
+                          : "text-ink-secondary hover:text-ink"
+                      }`}
+                    >
+                      Template &amp; Variables
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workbenchTab === "diff"}
+                      disabled={(selectedPrompt.versions?.length ?? 0) < 2}
+                      onClick={() => setWorkbenchTab("diff")}
+                      className={`px-3 py-1 rounded-[3px] transition-colors disabled:opacity-45 ${
+                        workbenchTab === "diff"
+                          ? "bg-primary-bg text-primary-fg font-medium"
+                          : "text-ink-secondary hover:text-ink"
+                      }`}
+                    >
+                      Compare Versions
+                    </button>
                   </div>
 
-                  <pre className="bg-code border border-line p-4 text-xs text-ink font-mono whitespace-pre-wrap leading-relaxed overflow-x-auto max-h-[280px]">
-                    {inspectedVersion?.prompt_template || "No prompt template saved yet."}
-                  </pre>
-
-                  {/* Template Variables */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                    <span className="inline-flex items-center space-x-1 text-ink-secondary">
-                      <Braces className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
-                      <span>Variables:</span>
-                    </span>
-                    {detectedVars.length > 0 ? (
-                      detectedVars.map((v) => (
-                        <span
-                          key={v}
-                          className="font-mono text-[11px] px-2 py-0.5 rounded-[2px] bg-mineral/10 text-mineral border border-mineral/30"
-                        >
-                          {`{{${v}}}`}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-ink-muted">
-                        None detected (static system prompt)
-                      </span>
+                  <div className="flex items-center flex-wrap gap-2">
+                    {inspectedVersion && !inspectedVersion.is_published && (
+                      <button
+                        type="button"
+                        onClick={() => setPromoteCandidate(inspectedVersion)}
+                        className="btn-accent px-3 py-1.5 text-xs"
+                      >
+                        Promote to Production
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openVersionEditor(inspectedVersion)}
+                      className="btn-secondary px-3 py-1.5 text-xs"
+                    >
+                      Edit as new version
+                    </button>
                   </div>
                 </div>
 
-                {/* Diff Workbench */}
-                {(selectedPrompt.versions?.length ?? 0) >= 2 && selectedPrompt.versions && (
-                  <div className="p-5 sm:p-6 space-y-3.5">
+                {workbenchTab === "template" ? (
+                  <div className="p-5 sm:p-6 space-y-5 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xs font-semibold text-ink uppercase tracking-[0.05em] font-mono">
+                          {inspectedVersion?.is_published
+                            ? "Production Template"
+                            : "Draft Template"}
+                        </h3>
+                        {inspectedVersion && (
+                          <StatusBadge
+                            tone={inspectedVersion.is_published ? "viridian" : "neutral"}
+                          >
+                            {inspectedVersion.version_label}
+                          </StatusBadge>
+                        )}
+                      </div>
+
+                      {inspectedVersion?.prompt_template && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(inspectedVersion.prompt_template);
+                            setCopiedTemplate(true);
+                            setTimeout(() => setCopiedTemplate(false), 1600);
+                          }}
+                          className="text-[11px] text-ink-secondary hover:text-ink inline-flex items-center gap-1"
+                        >
+                          {copiedTemplate ? (
+                            <>
+                              <Check className="w-3 h-3 text-viridian" aria-hidden="true" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" aria-hidden="true" />
+                              <span>Copy template</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {inspectedVersion?.system_instruction && (
+                      <div className="space-y-1.5">
+                        <span className="eyebrow-label block">System Instruction</span>
+                        <pre className="bg-canvas border border-line rounded-[3px] p-3.5 text-xs text-ink-secondary font-mono whitespace-pre-wrap leading-relaxed">
+                          {inspectedVersion.system_instruction}
+                        </pre>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <span className="eyebrow-label block">User / Prompt Body</span>
+                      <pre className="bg-code border border-line rounded-[3px] p-4 text-xs text-ink font-mono whitespace-pre-wrap leading-relaxed overflow-x-auto max-h-[420px]">
+                        {inspectedVersion?.prompt_template || "No prompt template saved yet."}
+                      </pre>
+                    </div>
+
+                    {/* Extracted Variables & Provenance */}
+                    <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center space-x-1 text-ink-secondary">
+                          <Braces className="w-3.5 h-3.5 text-mineral" aria-hidden="true" />
+                          <span>Input Variables:</span>
+                        </span>
+                        {detectedVars.length > 0 ? (
+                          detectedVars.map((v) => (
+                            <StatusBadge key={v} tone="mineral">
+                              {`{{${v}}}`}
+                            </StatusBadge>
+                          ))
+                        ) : (
+                          <span className="text-ink-muted">None detected</span>
+                        )}
+                      </div>
+
+                      {inspectedVersion && (
+                        <span className="font-mono text-[11px] text-ink-muted">
+                          SHA-256: {inspectedVersion.content_hash.slice(0, 16)}…
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 sm:p-6 space-y-4 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center space-x-3">
+                      <div className="flex items-center gap-3">
                         <div className="flex items-center space-x-2 text-xs font-semibold text-ink">
                           <GitCompare className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                          <span>Compare Versions</span>
+                          <span>Version Diff</span>
                         </div>
 
                         <div
                           role="tablist"
                           aria-label="Diff view layout"
-                          className="inline-flex items-center bg-canvas border border-line-control rounded p-0.5 text-[11px]"
+                          className="inline-flex items-center bg-canvas border border-line-control rounded-[4px] p-0.5 text-[11px]"
                         >
                           <button
                             type="button"
@@ -526,11 +677,11 @@ export default function PromptsPage() {
                       <div className="flex items-center space-x-2 text-xs font-mono">
                         <select
                           value={versionA}
-                          onChange={(e) => handleCompare(e.target.value, versionB)}
+                          onChange={(e) => void handleCompare(e.target.value, versionB)}
                           className="input-field px-2 py-1 text-[11px]"
                           aria-label="Baseline version"
                         >
-                          {selectedPrompt.versions.map((v: PromptVersionRecord) => (
+                          {selectedPrompt.versions?.map((v: PromptVersionRecord) => (
                             <option key={v.id} value={v.id}>
                               {v.version_label}
                             </option>
@@ -541,11 +692,11 @@ export default function PromptsPage() {
                         </span>
                         <select
                           value={versionB}
-                          onChange={(e) => handleCompare(versionA, e.target.value)}
+                          onChange={(e) => void handleCompare(versionA, e.target.value)}
                           className="input-field px-2 py-1 text-[11px]"
                           aria-label="Candidate version"
                         >
-                          {selectedPrompt.versions.map((v: PromptVersionRecord) => (
+                          {selectedPrompt.versions?.map((v: PromptVersionRecord) => (
                             <option key={v.id} value={v.id}>
                               {v.version_label}
                             </option>
@@ -555,7 +706,7 @@ export default function PromptsPage() {
                     </div>
 
                     {diffMode === "unified" ? (
-                      <div className="bg-code border border-line font-mono text-xs overflow-x-auto max-h-[340px] py-1">
+                      <div className="bg-code border border-line rounded-[3px] font-mono text-xs overflow-x-auto max-h-[460px] py-1">
                         {diffResult?.diff_text ? (
                           diffResult.diff_text.split("\n").map((line: string, i: number) => {
                             const isAdd = line.startsWith("+") && !line.startsWith("+++");
@@ -585,14 +736,14 @@ export default function PromptsPage() {
                             );
                           })
                         ) : (
-                          <div className="text-ink-muted py-6 text-center">
-                            Select two distinct versions to view differences.
+                          <div className="text-ink-muted py-10 text-center">
+                            Select two distinct versions to inspect differences.
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="border border-line bg-code grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line text-[11px] font-mono">
-                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[340px]">
+                      <div className="border border-line bg-code rounded-[3px] grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line text-[11px] font-mono">
+                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[460px]">
                           <div className="text-[10px] uppercase tracking-[0.06em] text-carmine pb-1.5 border-b border-line font-semibold">
                             Baseline · {versionAObj?.version_label}
                           </div>
@@ -600,7 +751,7 @@ export default function PromptsPage() {
                             {versionAObj?.prompt_template || "—"}
                           </pre>
                         </div>
-                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[340px]">
+                        <div className="p-3.5 space-y-2 overflow-x-auto max-h-[460px]">
                           <div className="text-[10px] uppercase tracking-[0.06em] text-viridian pb-1.5 border-b border-line font-semibold">
                             Candidate · {versionBObj?.version_label}
                           </div>
@@ -616,6 +767,41 @@ export default function PromptsPage() {
             </div>
           )
         )}
+
+        {/* Confirmation Dialog before Promoting a Prompt Version to Production */}
+        <ConfirmDialog
+          open={promoteCandidate !== null}
+          onClose={() => setPromoteCandidate(null)}
+          onConfirm={() => void handleConfirmPromote()}
+          title="Promote Version to Production?"
+          description="Requests bound to the production alias will resolve to this template immediately."
+          confirmLabel="Confirm Promotion"
+          tone="accent"
+          loading={promoting}
+        >
+          {promoteCandidate && (
+            <div className="p-3.5 bg-canvas border border-line rounded-[3px] text-xs space-y-2">
+              <div className="flex items-start gap-2 text-ochre">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Promoting{" "}
+                  <strong className="font-mono text-ink">
+                    {promoteCandidate.version_label}
+                  </strong>{" "}
+                  replaces{" "}
+                  <strong className="font-mono text-ink">
+                    {activeProductionVersion?.version_label || "unassigned"}
+                  </strong>
+                  .
+                </span>
+              </div>
+              <div className="text-[11px] text-ink-secondary font-mono">
+                SHA: {promoteCandidate.content_hash.slice(0, 16)} ·{" "}
+                {promoteCandidate.change_summary}
+              </div>
+            </div>
+          )}
+        </ConfirmDialog>
 
         {/* Modal: New Prompt */}
         <Modal
@@ -677,7 +863,7 @@ export default function PromptsPage() {
           </form>
         </Modal>
 
-        {/* Modal: New Version */}
+        {/* Modal: New Version Studio */}
         <Modal
           open={showNewVersion}
           onClose={() => setShowNewVersion(false)}
@@ -687,6 +873,23 @@ export default function PromptsPage() {
           <form onSubmit={handleCreateVersion} className="space-y-3.5">
             <div>
               <label
+                htmlFor={verSystemId}
+                className="block text-xs font-medium text-ink-secondary mb-1"
+              >
+                System Instruction (optional)
+              </label>
+              <textarea
+                id={verSystemId}
+                rows={2}
+                value={newSystemInstruction}
+                onChange={(e) => setNewSystemInstruction(e.target.value)}
+                placeholder="Optional immutable system guardrail..."
+                className="input-field w-full p-2.5 text-xs font-mono leading-relaxed"
+              />
+            </div>
+
+            <div>
+              <label
                 htmlFor={verTemplateId}
                 className="block text-xs font-medium text-ink-secondary mb-1"
               >
@@ -694,13 +897,23 @@ export default function PromptsPage() {
               </label>
               <textarea
                 id={verTemplateId}
-                rows={8}
+                rows={7}
                 required
                 value={newTemplate}
                 onChange={(e) => setNewTemplate(e.target.value)}
-                placeholder="Enter system or user prompt template..."
+                placeholder="Enter prompt template with {{variable}} placeholders..."
                 className="input-field w-full p-3 text-xs font-mono leading-relaxed"
               />
+              {editorPreviewVars.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <span className="text-[10px] font-mono text-ink-muted">Detected:</span>
+                  {editorPreviewVars.map((v) => (
+                    <StatusBadge key={v} tone="mineral">
+                      {`{{${v}}}`}
+                    </StatusBadge>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -748,7 +961,7 @@ export default function PromptsPage() {
                 className="border-line-control"
               />
               <label htmlFor={verPublishId} className="cursor-pointer">
-                Publish as active production version immediately
+                Publish as active production version immediately (requires Owner or Admin role)
               </label>
             </div>
 
@@ -763,7 +976,7 @@ export default function PromptsPage() {
               <button
                 type="submit"
                 disabled={saving}
-                className="btn-primary px-4 py-1.5 text-xs inline-flex items-center space-x-1.5"
+                className="btn-primary px-4 py-1.5 text-xs"
               >
                 <Send className="w-3 h-3" aria-hidden="true" />
                 <span>{saving ? "Saving..." : "Save Version"}</span>

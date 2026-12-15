@@ -3,9 +3,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogIn, LogOut, Menu, Search } from "lucide-react";
+import { LogIn, LogOut, Menu, Search, ShieldCheck } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { AccountSecurityModal } from "@/components/layout/AccountSecurityModal";
 import { useNavigation } from "@/components/layout/Sidebar";
+import { useProject } from "@/components/providers/ProjectContext";
+import { api, UserProfile } from "@/lib/api";
 
 interface HeaderProps {
   title: string;
@@ -14,36 +17,48 @@ interface HeaderProps {
 }
 
 export function Header({ title, subtitle, actions }: HeaderProps) {
-  const [userName, setUserName] = useState<string>("Demo Workspace");
-  const [userEmail, setUserEmail] = useState<string>("Guest preview");
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [userName, setUserName] = useState<string>("Workspace");
+  const [userEmail, setUserEmail] = useState<string>("Authenticated session");
   const [initials, setInitials] = useState<string>("VW");
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [showSecurityModal, setShowSecurityModal] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const { mobileOpen, setMobileOpen } = useNavigation();
+  const { activeProject, resetProjects } = useProject();
+
+  const applyUserProfile = (user: UserProfile) => {
+    setUserProfile(user);
+    setIsLoggedIn(true);
+    if (user.full_name) {
+      setUserName(user.full_name);
+      const parts = user.full_name.trim().split(/\s+/);
+      const init =
+        parts.length >= 2
+          ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+          : user.full_name.slice(0, 2).toUpperCase();
+      setInitials(init);
+    }
+    if (user.email) setUserEmail(user.email);
+  };
 
   useEffect(() => {
-    try {
-      const token = localStorage.getItem("veritas_token");
-      const stored = localStorage.getItem("veritas_user");
-      if (token && stored) {
-        const user = JSON.parse(stored);
-        setIsLoggedIn(true);
-        if (user.full_name) {
-          setUserName(user.full_name);
-          const parts = user.full_name.trim().split(/\s+/);
-          const init =
-            parts.length >= 2
-              ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
-              : user.full_name.slice(0, 2).toUpperCase();
-          setInitials(init);
-        }
-        if (user.email) setUserEmail(user.email);
-      }
-    } catch {
-      // keep defaults
-    }
+    let active = true;
+    api
+      .getMe()
+      .then((user) => {
+        if (!active) return;
+        applyUserProfile(user);
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsLoggedIn(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -64,12 +79,17 @@ export function Header({ title, subtitle, actions }: HeaderProps) {
     };
   }, [showMenu]);
 
-  const handleSignOut = () => {
-    localStorage.removeItem("veritas_token");
-    localStorage.removeItem("veritas_user");
-    localStorage.removeItem("veritas_project_id");
-    setShowMenu(false);
-    router.push("/login");
+  const handleSignOut = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session state even if network logout fails
+    } finally {
+      resetProjects();
+      setShowMenu(false);
+      router.push("/login");
+      router.refresh();
+    }
   };
 
   const triggerCommandPalette = () => {
@@ -92,9 +112,16 @@ export function Header({ title, subtitle, actions }: HeaderProps) {
           </button>
 
           <div className="min-w-0">
-            <h1 className="font-serif font-normal text-[26px] sm:text-[28px] leading-none tracking-[-0.01em] text-ink truncate">
-              {title}
-            </h1>
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <h1 className="font-serif font-normal text-[26px] sm:text-[28px] leading-none tracking-[-0.01em] text-ink truncate">
+                {title}
+              </h1>
+              {activeProject && (
+                <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-[2px] border border-line bg-canvas font-mono text-[10px] text-ink-muted">
+                  {activeProject.slug}
+                </span>
+              )}
+            </div>
             {subtitle && (
               <p className="text-xs text-ink-secondary truncate mt-1 hidden sm:block">
                 {subtitle}
@@ -158,15 +185,34 @@ export function Header({ title, subtitle, actions }: HeaderProps) {
                 </div>
 
                 {isLoggedIn ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handleSignOut}
-                    className="w-full text-left flex items-center space-x-2 px-3 py-2 text-xs text-carmine hover:bg-subtle rounded-[3px] transition-colors mt-1"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Sign out</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMenu(false);
+                        setShowSecurityModal(true);
+                      }}
+                      className="w-full text-left flex items-center justify-between px-3 py-2 text-xs text-ink hover:bg-subtle rounded-[3px] transition-colors mt-1"
+                    >
+                      <span className="flex items-center space-x-2">
+                        <ShieldCheck className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                        <span>Security & MFA</span>
+                      </span>
+                      {userProfile?.mfa_enabled && (
+                        <span className="font-mono text-[9px] uppercase text-viridian">ON</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleSignOut}
+                      className="w-full text-left flex items-center space-x-2 px-3 py-2 text-xs text-carmine hover:bg-subtle rounded-[3px] transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Sign out</span>
+                    </button>
+                  </>
                 ) : (
                   <Link
                     href="/login"
@@ -183,6 +229,13 @@ export function Header({ title, subtitle, actions }: HeaderProps) {
           </div>
         </div>
       </div>
+
+      <AccountSecurityModal
+        open={showSecurityModal}
+        onClose={() => setShowSecurityModal(false)}
+        user={userProfile}
+        onUserUpdated={applyUserProfile}
+      />
     </header>
   );
 }

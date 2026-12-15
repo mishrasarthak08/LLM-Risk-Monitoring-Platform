@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
@@ -20,6 +20,8 @@ const SIZE_CLASSES: Record<NonNullable<ModalProps["size"]>, string> = {
   "2xl": "max-w-2xl",
 };
 
+const emptySubscribe = () => () => {};
+
 function getFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
@@ -36,16 +38,19 @@ export function Modal({
   size = "md",
   children,
 }: ModalProps) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const titleId = useId();
   const descId = useId();
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -59,7 +64,12 @@ export function Modal({
       const items = getFocusable(panelRef.current);
       // Skip close button when a form input is present
       const preferred =
-        items.find((el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") ||
+        items.find(
+          (el) =>
+            el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            el.tagName === "SELECT"
+        ) ||
         items[0] ||
         panelRef.current;
       preferred?.focus();
@@ -79,7 +89,9 @@ export function Modal({
         if (items.length === 1) {
           e.preventDefault();
           first.focus();
-        } else if (e.shiftKey && document.activeElement === first) {
+          return;
+        }
+        if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -94,9 +106,7 @@ export function Modal({
       cancelAnimationFrame(focusFirst);
       window.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = prevOverflow;
-      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
-        requestAnimationFrame(() => previouslyFocused.focus());
-      }
+      previouslyFocused?.focus();
     };
   }, [open]);
 
@@ -104,9 +114,9 @@ export function Modal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-ink/40 dark:bg-black/65"
+      className="fixed inset-0 z-50 bg-ink/45 dark:bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -116,13 +126,13 @@ export function Modal({
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
-        className={`animate-modal overlay-surface w-full ${SIZE_CLASSES[size]} max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden`}
+        className={`animate-modal bg-surface border border-line-strong rounded-[4px] w-full ${SIZE_CLASSES[size]} max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-[var(--overlay-shadow)] focus:outline-none`}
       >
-        <div className="px-5 py-4 border-b border-line flex items-start justify-between gap-4 shrink-0">
-          <div>
-            <h3 id={titleId} className="text-sm font-semibold text-ink">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-sm font-semibold text-ink">
               {title}
-            </h3>
+            </h2>
             {description && (
               <p id={descId} className="text-xs text-ink-secondary mt-0.5">
                 {description}
@@ -131,15 +141,15 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1 text-ink-muted hover:text-ink rounded transition-colors shrink-0"
+            onClick={() => onCloseRef.current()}
+            aria-label={`Close ${title}`}
+            className="text-ink-muted hover:text-ink p-1 -m-1 rounded transition-colors shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto">{children}</div>
+        {children}
       </div>
     </div>,
     document.body

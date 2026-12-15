@@ -17,6 +17,7 @@ const config: Config = {
       colors: {
         canvas: "var(--bg-canvas)",
         surface: "var(--bg-surface)",
+        elevated: "var(--bg-elevated)",
         subtle: "var(--bg-subtle)",
         code: "var(--bg-code)",
         line: "var(--border-subtle)",

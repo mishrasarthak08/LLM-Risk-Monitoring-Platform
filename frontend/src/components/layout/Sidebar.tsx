@@ -26,12 +26,25 @@ import {
 import { BrandMark } from "@/components/ui/BrandMark";
 import { useProject } from "@/components/providers/ProjectContext";
 
-const primaryNav = [
-  { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Traces", href: "/traces", icon: Activity },
-  { label: "Prompts", href: "/prompts", icon: FileCode2 },
-  { label: "Evaluations", href: "/evaluations", icon: FlaskConical },
-  { label: "Projects & Keys", href: "/projects", icon: Settings },
+const navSections = [
+  {
+    title: "Observe",
+    items: [
+      { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
+      { label: "Traces", href: "/traces", icon: Activity },
+    ],
+  },
+  {
+    title: "Engineer",
+    items: [
+      { label: "Prompts", href: "/prompts", icon: FileCode2 },
+      { label: "Evaluations", href: "/evaluations", icon: FlaskConical },
+    ],
+  },
+  {
+    title: "Workspace",
+    items: [{ label: "Projects & Keys", href: "/projects", icon: Settings }],
+  },
 ];
 
 interface NavigationContextValue {
@@ -236,13 +249,20 @@ export function Sidebar() {
             aria-haspopup="listbox"
             aria-expanded={switcherOpen}
             onClick={() => setSwitcherOpen((o) => !o)}
-            className="w-full px-2.5 py-1.5 rounded border border-line-control bg-canvas hover:bg-subtle flex items-center justify-between text-xs transition-colors"
+            className="w-full px-2.5 py-2 rounded-[3px] border border-line bg-canvas hover:bg-subtle hover:border-line-control flex items-center justify-between gap-2 text-left transition-colors"
           >
-            <div className="flex items-center space-x-2 min-w-0">
-              <span className="w-2 h-2 bg-accent shrink-0" aria-hidden="true" />
-              <span className="truncate font-medium text-ink">
-                {activeProject ? activeProject.name : "Select project"}
-              </span>
+            <div className="min-w-0">
+              <div className="flex items-center space-x-2 min-w-0">
+                <span className="w-2 h-2 rounded-[1px] bg-accent shrink-0" aria-hidden="true" />
+                <span className="truncate text-xs font-medium text-ink">
+                  {activeProject ? activeProject.name : "Select project"}
+                </span>
+              </div>
+              {activeProject && (
+                <span className="block pl-4 truncate font-mono text-[10px] text-ink-muted">
+                  {activeProject.slug}
+                </span>
+              )}
             </div>
             <ChevronsUpDown className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
           </button>
@@ -301,40 +321,47 @@ export function Sidebar() {
       )}
 
       {/* Primary Navigation */}
-      <nav aria-label="Primary workspace navigation" className="flex-1 py-2 overflow-y-auto">
-        <ul className="space-y-0.5 px-2">
-          {primaryNav.map((item) => {
-            const Icon = item.icon;
-            const isActive = pathname === item.href;
-            return (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  title={isCompact ? item.label : undefined}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`relative flex items-center ${
-                    isCompact
-                      ? "justify-center py-2.5 px-1"
-                      : "space-x-2.5 px-3 py-2 min-h-[38px]"
-                  } text-xs transition-colors ${
-                    isActive
-                      ? "bg-subtle text-ink font-medium border-l-2 border-accent"
-                      : "text-ink-secondary hover:text-ink hover:bg-subtle/55 border-l-2 border-transparent"
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? "text-accent" : "text-ink-muted"
-                    }`}
-                    aria-hidden="true"
-                  />
-                  {!isCompact && <span className="truncate">{item.label}</span>}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+      <nav aria-label="Primary workspace navigation" className="flex-1 py-3 overflow-y-auto space-y-4">
+        {navSections.map((section) => (
+          <div key={section.title}>
+            {!isCompact && (
+              <div className="px-4 pb-1.5 eyebrow-label">{section.title}</div>
+            )}
+            <ul className="space-y-0.5 px-2">
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = pathname === item.href;
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      title={isCompact ? item.label : undefined}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`relative flex items-center rounded-[3px] ${
+                        isCompact
+                          ? "justify-center py-2.5 px-1"
+                          : "space-x-2.5 px-3 py-2 min-h-[36px]"
+                      } text-xs transition-colors ${
+                        isActive
+                          ? "bg-subtle text-ink font-medium before:content-[''] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[2px] before:bg-accent"
+                          : "text-ink-secondary hover:text-ink hover:bg-subtle/55"
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? "text-accent" : "text-ink-muted"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {!isCompact && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
       </nav>
 
       {/* Minimal Status & Public Site Link */}
@@ -385,10 +412,10 @@ export function Sidebar() {
         </div>
       )}
 
-      {/* Desktop Sticky Architectural Rail (208px expanded / 56px collapsed) */}
+      {/* Desktop Sticky Architectural Rail (224px expanded / 56px collapsed) */}
       <aside
         className={`hidden lg:block sticky top-0 h-screen shrink-0 transition-[width] duration-150 ${
-          collapsed ? "w-14" : "w-52"
+          collapsed ? "w-14" : "w-56"
         }`}
       >
         {renderRailContent(collapsed)}

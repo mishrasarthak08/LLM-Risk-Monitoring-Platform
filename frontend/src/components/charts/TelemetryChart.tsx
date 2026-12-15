@@ -27,6 +27,12 @@ function buildLinearPath(points: { x: number; y: number }[]): string {
     .join(" ");
 }
 
+function formatAxisTick(metric: ChartMetric, val: number): string {
+  if (metric === "cost") return `$${(val / 1000).toFixed(4)}`;
+  if (metric === "latency") return `${Math.round(val)}ms`;
+  return String(Math.round(val));
+}
+
 const METRIC_META: Record<
   ChartMetric,
   { label: string; colorVar: string; unit: string }
@@ -46,11 +52,14 @@ export function TelemetryChart({
   const [pointerActive, setPointerActive] = useState(false);
   const titleId = useId();
   const descId = useId();
+  const gradId = useId().replace(/:/g, "");
 
   const svgWidth = 640;
-  const svgHeight = 180;
-  const padX = 14;
-  const padY = 18;
+  const svgHeight = 196;
+  const padLeft = 56;
+  const padRight = 14;
+  const padTop = 20;
+  const padBottom = 14;
 
   const series = useMemo(() => {
     const meta = METRIC_META[metric];
@@ -58,6 +67,7 @@ export function TelemetryChart({
       return {
         values: [] as number[],
         maxVal: 1,
+        avgVal: 0,
         points: [] as { x: number; y: number }[],
         linePath: "",
         areaPath: "",
@@ -74,30 +84,35 @@ export function TelemetryChart({
         ? Number((b.cost * 1000).toFixed(4))
         : b.errors
     );
-    const maxVal = Math.max(metric === "errors" ? 1 : 0.0001, ...values);
-    const usableW = svgWidth - padX * 2;
-    const usableH = svgHeight - padY * 2;
+    const rawMax = Math.max(...values);
+    const maxVal = rawMax > 0 ? rawMax : 1;
+    const avgVal = values.reduce((a, b) => a + b, 0) / values.length;
+    const usableW = svgWidth - padLeft - padRight;
+    const usableH = svgHeight - padTop - padBottom;
 
     const points = values.map((val, idx) => {
       const x =
         values.length === 1
-          ? svgWidth / 2
-          : padX + (idx / (values.length - 1)) * usableW;
-      const y = padY + usableH - (val / maxVal) * usableH;
+          ? padLeft + usableW / 2
+          : padLeft + (idx / (values.length - 1)) * usableW;
+      const y = padTop + usableH - (val / maxVal) * usableH;
       return { x, y };
     });
 
     const linePath = buildLinearPath(points);
+    const baselineY = svgHeight - padBottom;
     const areaPath =
       points.length > 0
-        ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${svgHeight - 6} L ${points[0].x.toFixed(1)} ${svgHeight - 6} Z`
+        ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baselineY} L ${points[0].x.toFixed(1)} ${baselineY} Z`
         : "";
 
-    return { values, maxVal, points, linePath, areaPath, ...meta };
+    return { values, maxVal, avgVal, points, linePath, areaPath, ...meta };
   }, [buckets, metric]);
 
   const activeBucket =
     activeIndex !== null && buckets[activeIndex] ? buckets[activeIndex] : null;
+  const activePoint =
+    activeIndex !== null && series.points[activeIndex] ? series.points[activeIndex] : null;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (buckets.length === 0) return;
@@ -126,29 +141,35 @@ export function TelemetryChart({
     }
   };
 
+  const midBucket =
+    buckets.length >= 3 ? buckets[Math.floor(buckets.length / 2)] : null;
+  const lastBucket = buckets.length > 1 ? buckets[buckets.length - 1] : null;
+
   return (
     <div className="space-y-4">
       {/* Header + Metric Switcher */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-ink">
-            Latency &amp; Request Distribution
-          </h2>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-ink">
+              Latency &amp; Request Distribution
+            </h2>
+          </div>
           <p
             aria-live="polite"
             aria-atomic="true"
-            className="text-xs text-ink-secondary mt-0.5 font-mono tabular-nums"
+            className="text-xs text-ink-secondary mt-0.5 font-mono tabular-nums leading-relaxed"
           >
             {activeBucket
               ? `${activeBucket.fullTime} · ${activeBucket.avgLatency} ms · ${activeBucket.count} req · $${activeBucket.cost.toFixed(5)} · ${activeBucket.errors} err`
-              : "Chronological telemetry across captured traces"}
+              : "Hover or focus chart (←/→) to inspect bucket telemetry"}
           </p>
         </div>
 
         <div
           role="group"
           aria-label="Chart metric selector"
-          className="inline-flex items-center border border-line-control bg-canvas rounded p-0.5 text-[11px]"
+          className="inline-flex items-center border border-line-control bg-canvas rounded-[4px] p-0.5 text-[11px]"
         >
           {(["latency", "volume", "cost", "errors"] as const).map((m) => (
             <button
@@ -175,19 +196,55 @@ export function TelemetryChart({
           aria-roledescription="interactive telemetry chart"
           aria-label="Latency and Request Distribution chart. Use Left and Right arrow keys to inspect time buckets, Home or End for bounds, Escape to clear."
           onKeyDown={handleKeyDown}
-          className="relative overflow-hidden border border-line bg-canvas/55 px-3.5 pt-3 pb-2.5"
+          className="relative overflow-hidden border border-line bg-canvas/55 rounded-[3px] px-3 pt-3 pb-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
+          {/* Floating bucket inspector badge aligned above right corner without shifting height */}
+          {activeBucket && (
+            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-[2px] border border-line-strong bg-surface shadow-sm text-[10px] font-mono text-ink tabular-nums absolute top-2.5 right-3 pointer-events-none">
+              <span
+                className="w-1.5 h-1.5 rounded-[1px]"
+                style={{ backgroundColor: `rgb(var(${series.colorVar}))` }}
+                aria-hidden="true"
+              />
+              <span className="text-ink-muted">{activeBucket.label}</span>
+              <span className="font-semibold">
+                {metric === "latency"
+                  ? `${activeBucket.avgLatency} ms`
+                  : metric === "volume"
+                  ? `${activeBucket.count} req`
+                  : metric === "cost"
+                  ? `$${activeBucket.cost.toFixed(5)}`
+                  : `${activeBucket.errors} err`}
+              </span>
+            </div>
+          )}
+
           <svg
             key={metric}
             viewBox={`0 0 ${svgWidth} ${svgHeight}`}
             role="img"
             aria-labelledby={titleId}
             aria-describedby={descId}
-            className="w-full h-44"
+            className="w-full h-48"
             onMouseLeave={() => {
               if (pointerActive) setActiveIndex(null);
             }}
           >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor={`rgb(var(${series.colorVar}))`}
+                  stopOpacity="0.18"
+                />
+                <stop
+                  offset="100%"
+                  stopColor={`rgb(var(${series.colorVar}))`}
+                  stopOpacity="0.0"
+                />
+              </linearGradient>
+            </defs>
+
             <title id={titleId}>
               {METRIC_META[metric].label} telemetry series across {buckets.length} chronological buckets
             </title>
@@ -195,29 +252,41 @@ export function TelemetryChart({
               Peak value {metric === "cost" ? `$${(series.maxVal / 1000).toFixed(5)}` : `${series.maxVal} ${series.unit}`}.
             </desc>
 
-            {/* Horizontal baseline gridlines */}
-            {[0.18, 0.5, 0.85].map((pct, i) => {
-              const y = padY + (svgHeight - padY * 2) * pct;
+            {/* Y-axis scale ticks & horizontal hairline gridlines */}
+            {[
+              { ratio: 0, val: series.maxVal },
+              { ratio: 0.5, val: series.maxVal * 0.5 },
+              { ratio: 1, val: 0 },
+            ].map((tick, i) => {
+              const y = padTop + (svgHeight - padTop - padBottom) * tick.ratio;
               return (
-                <line
-                  key={i}
-                  x1={padX}
-                  x2={svgWidth - padX}
-                  y1={y}
-                  y2={y}
-                  stroke="var(--border-subtle)"
-                  strokeDasharray="3 3"
-                  strokeWidth="1"
-                />
+                <g key={i}>
+                  <text
+                    x={padLeft - 8}
+                    y={y + 3}
+                    textAnchor="end"
+                    fill="var(--text-muted)"
+                    fontSize="9.5"
+                    fontFamily="var(--font-geist-mono), monospace"
+                  >
+                    {formatAxisTick(metric, tick.val)}
+                  </text>
+                  <line
+                    x1={padLeft}
+                    x2={svgWidth - padRight}
+                    y1={y}
+                    y2={y}
+                    stroke="var(--border-subtle)"
+                    strokeDasharray={tick.ratio === 1 ? undefined : "3 3"}
+                    strokeWidth="1"
+                  />
+                </g>
               );
             })}
 
-            {/* Restrained flat area wash */}
+            {/* Restrained mineral wash */}
             {series.areaPath && (
-              <path
-                d={series.areaPath}
-                fill={`rgb(var(${series.colorVar}) / 0.09)`}
-              />
+              <path d={series.areaPath} fill={`url(#${gradId})`} />
             )}
 
             {/* Sharp architectural stroke */}
@@ -235,12 +304,12 @@ export function TelemetryChart({
             )}
 
             {/* Vertical inspection hairline */}
-            {activeIndex !== null && series.points[activeIndex] && (
+            {activePoint && (
               <line
-                x1={series.points[activeIndex].x}
-                x2={series.points[activeIndex].x}
-                y1={8}
-                y2={svgHeight - 6}
+                x1={activePoint.x}
+                x2={activePoint.x}
+                y1={padTop}
+                y2={svgHeight - padBottom}
                 stroke="var(--border-strong)"
                 strokeWidth="1"
               />
@@ -251,14 +320,14 @@ export function TelemetryChart({
               const isSelected = activeIndex === idx;
               const sliceW =
                 series.points.length > 1
-                  ? (svgWidth - padX * 2) / (series.points.length - 1)
+                  ? (svgWidth - padLeft - padRight) / (series.points.length - 1)
                   : svgWidth;
               return (
                 <g key={idx}>
                   <rect
                     x={pt.x - sliceW / 2}
                     y={0}
-                    width={Math.max(24, sliceW)}
+                    width={Math.max(20, sliceW)}
                     height={svgHeight}
                     fill="transparent"
                     className="cursor-pointer"
@@ -274,7 +343,7 @@ export function TelemetryChart({
                   <circle
                     cx={pt.x}
                     cy={pt.y}
-                    r={isSelected ? 4.5 : 2.8}
+                    r={isSelected ? 4.5 : 2.6}
                     fill={
                       isSelected
                         ? `rgb(var(${series.colorVar}))`
@@ -289,50 +358,34 @@ export function TelemetryChart({
             })}
           </svg>
 
-          {/* Scale footer */}
-          <div className="flex items-center justify-between text-[11px] font-mono text-ink-muted pt-2 border-t border-line tabular-nums">
+          {/* Scale footer with start / midpoint / end time labels */}
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-ink-muted pt-2 border-t border-line tabular-nums">
             <span>{buckets[0]?.label}</span>
-            <span>
-              Peak:{" "}
-              <strong className="text-ink font-medium">
-                {metric === "cost"
-                  ? `$${(series.maxVal / 1000).toFixed(5)}`
-                  : `${series.maxVal} ${series.unit}`}
-              </strong>
-            </span>
-            <span>{buckets[buckets.length - 1]?.label}</span>
-          </div>
-
-          {/* Screen-reader accessible fallback table */}
-          <div className="sr-only overflow-hidden w-px h-px">
-            <table>
-              <caption>Chronological telemetry buckets</caption>
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Requests</th>
-                  <th>Avg Latency (ms)</th>
-                  <th>Spend (USD)</th>
-                  <th>Errors</th>
-                </tr>
-              </thead>
-              <tbody>
-                {buckets.map((b, idx) => (
-                  <tr key={idx}>
-                    <td>{b.fullTime}</td>
-                    <td>{b.count}</td>
-                    <td>{b.avgLatency}</td>
-                    <td>${b.cost.toFixed(5)}</td>
-                    <td>{b.errors}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {midBucket && <span className="hidden sm:inline">{midBucket.label}</span>}
+            <div className="flex items-center gap-3">
+              {lastBucket && <span>{lastBucket.label}</span>}
+              <span className="text-ink-secondary">
+                Mean:{" "}
+                <strong className="text-ink font-medium">
+                  {metric === "cost"
+                    ? `$${(series.avgVal / 1000).toFixed(5)}`
+                    : `${Math.round(series.avgVal)} ${series.unit}`}
+                </strong>
+                {" · "}Peak:{" "}
+                <strong className="text-ink font-medium">
+                  {metric === "cost"
+                    ? `$${(series.maxVal / 1000).toFixed(5)}`
+                    : `${series.maxVal} ${series.unit}`}
+                </strong>
+              </span>
+            </div>
           </div>
         </div>
       ) : (
-        <div className="h-44 border border-line bg-canvas/55 flex items-center justify-center text-xs text-ink-muted">
-          No trace telemetry series available yet.
+        <div className="h-48 border border-dashed border-line rounded-[3px] flex flex-col items-center justify-center text-xs text-ink-muted bg-canvas/40 px-4 text-center">
+          <span>
+            No telemetry buckets recorded in the selected time window.
+          </span>
         </div>
       )}
     </div>
